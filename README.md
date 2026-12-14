@@ -87,6 +87,11 @@ pip install pyinstaller pillow
 You can also push a version tag (e.g., `git tag v2.5 && git push origin v2.5`) to trigger the included GitHub Actions workflow (`.github/workflows/build-release.yml`), which automatically builds both executables on a Windows runner and attaches them to a GitHub Release.
 
 ---
+## 🤖 Development Note
+
+This project was designed, directed, and tested through **vibecoding (AI-assisted development)**.
+
+---
 
 ## 📄 License
 
