@@ -1,30 +1,47 @@
 """
-Windows Qovluq Rəngləmə və Explorer İnteqrasiya Mühərriki.
-Rəsmi Windows Shell32 API (SHGetSetFolderCustomSettings & SHChangeNotify) istifadə edir.
+Kross-platforma (Windows 10/11 & Linux) Qovluq Rəngləmə və Fayl Meneceri İnteqrasiya Mühərriki.
+- Windows: Rəsmi Shell32 API (SHGetSetFolderCustomSettings & SHChangeNotify) + Win11/Win10 menyu
+- Linux: GIO metadata (Nautilus/Nemo/Caja/Thunar) + KDE .directory (Dolphin) + sağ klik menyusu
 """
 
 from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
 import glob
 import json
 import os
 import re
 import secrets
 import sys
-import winreg
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+IS_WINDOWS = sys.platform == "win32"
+
 from icon_generator import BADGES, STYLES, normalize_hex, save_app_ico, save_folder_ico
-from win11_menu import (
-    QUICK_MENU_COLORS,
-    install_win11_modern_menu,
-    is_win11_modern_menu_installed,
-    is_windows_11,
-    prepare_submenu_assets_and_helper,
-    uninstall_win11_modern_menu,
-)
+
+if IS_WINDOWS:
+    from ctypes import wintypes
+    import winreg
+    from win11_menu import (
+        QUICK_MENU_COLORS,
+        install_win11_modern_menu,
+        is_win11_modern_menu_installed,
+        is_windows_11,
+        prepare_submenu_assets_and_helper,
+        uninstall_win11_modern_menu,
+    )
+else:
+    from linux_support import (
+        apply_linux_folder_color,
+        detect_linux_folder_color,
+        get_linux_app_icon_path,
+        get_linux_data_dir,
+        install_linux_context_menu,
+        is_linux_context_menu_installed,
+        open_folder_linux,
+        reset_linux_folder_color,
+        uninstall_linux_context_menu,
+    )
 
 # Windows Fayl Atributları
 FILE_ATTRIBUTE_READONLY = 0x00000001
@@ -60,31 +77,36 @@ REGISTRY_CTX_BG = "Software\\Classes\\" + EXTENDED_SUBKEY_BG
 ECF_SEPARATORBEFORE = 0x00000020
 
 
-class SHFOLDERCUSTOMSETTINGS(ctypes.Structure):
-    _fields_ = [
-        ("dwSize", wintypes.DWORD),
-        ("dwMask", wintypes.DWORD),
-        ("pvid", ctypes.c_void_p),
-        ("pszWebViewTemplate", wintypes.LPWSTR),
-        ("cchWebViewTemplate", wintypes.DWORD),
-        ("pszWebViewTemplateVersion", wintypes.LPWSTR),
-        ("pszInfoTip", wintypes.LPWSTR),
-        ("cchInfoTip", wintypes.DWORD),
-        ("pclsid", ctypes.c_void_p),
-        ("dwFlags", wintypes.DWORD),
-        ("pszIconFile", wintypes.LPWSTR),
-        ("cchIconFile", wintypes.DWORD),
-        ("iIconIndex", ctypes.c_int),
-        ("pszLogo", wintypes.LPWSTR),
-        ("cchLogo", wintypes.DWORD),
-    ]
+if IS_WINDOWS:
+    class SHFOLDERCUSTOMSETTINGS(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("dwMask", wintypes.DWORD),
+            ("pvid", ctypes.c_void_p),
+            ("pszWebViewTemplate", wintypes.LPWSTR),
+            ("cchWebViewTemplate", wintypes.DWORD),
+            ("pszWebViewTemplateVersion", wintypes.LPWSTR),
+            ("pszInfoTip", wintypes.LPWSTR),
+            ("cchInfoTip", wintypes.DWORD),
+            ("pclsid", ctypes.c_void_p),
+            ("dwFlags", wintypes.DWORD),
+            ("pszIconFile", wintypes.LPWSTR),
+            ("cchIconFile", wintypes.DWORD),
+            ("iIconIndex", ctypes.c_int),
+            ("pszLogo", wintypes.LPWSTR),
+            ("cchLogo", wintypes.DWORD),
+        ]
 
 
 def normalize_folder_arg(raw_path: str) -> str:
-    """Windows Explorer '%1' və '%V' arqumentlərindəki dırnaq/tərs-slash qalıqlarını təmizləyir."""
+    """Windows Explorer '%1'/'%V' və Linux URI arqumentlərini təmizləyir."""
     if not raw_path:
         return ""
     cleaned = raw_path.strip().strip('"').strip()
+    if cleaned.startswith("file://"):
+        from urllib.parse import unquote, urlparse
+        parsed = urlparse(cleaned)
+        cleaned = unquote(parsed.path)
     if cleaned.endswith(r"\.") or cleaned.endswith("/."):
         cleaned = cleaned[:-2]
     elif cleaned.endswith(".") and os.path.isdir(cleaned[:-1]) and not os.path.isdir(cleaned):
@@ -94,6 +116,8 @@ def normalize_folder_arg(raw_path: str) -> str:
 
 def get_app_data_dir() -> str:
     """Tətbiqin tənzimləmə və tarixçə qovluğunu qaytarır."""
+    if not IS_WINDOWS:
+        return get_linux_data_dir()
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
     path = os.path.join(base, "QovluqRengi")
     os.makedirs(path, exist_ok=True)
@@ -101,7 +125,9 @@ def get_app_data_dir() -> str:
 
 
 def get_app_icon_path() -> str:
-    """Tətbiq loqosunun (.ico) yolunu qaytarır (yoxdursa yaradır)."""
+    """Tətbiq loqosunun yolunu qaytarır (Windows: .ico, Linux: .png)."""
+    if not IS_WINDOWS:
+        return get_linux_app_icon_path()
     ico_path = os.path.join(get_app_data_dir(), "app_icon.ico")
     if not os.path.exists(ico_path):
         try:
@@ -109,6 +135,16 @@ def get_app_icon_path() -> str:
         except Exception:
             pass
     return ico_path
+
+
+def open_folder_in_file_manager(folder_path: str) -> None:
+    """Qovluğu sistemin fayl menecerində açır (Windows Explorer / Linux xdg-open)."""
+    if not folder_path or not os.path.isdir(folder_path):
+        return
+    if IS_WINDOWS:
+        os.startfile(folder_path)
+    else:
+        open_folder_linux(folder_path)
 
 
 def _is_drive_root(path: str) -> bool:
@@ -160,6 +196,8 @@ def _notify_explorer(folder_path: str, flush_wait: bool = False) -> None:
 
 def batch_notify_explorer(folder_paths: List[str]) -> None:
     """Çoxlu qovluq əməliyyatında təkrarlanan üst qovluq bildirişlərini birləşdirib sürətlə göndərir."""
+    if not IS_WINDOWS:
+        return
     shell32 = ctypes.windll.shell32
     flags = SHCNF_PATHW | SHCNF_FLUSHNOWAIT
     parents: Set[str] = set()
@@ -180,7 +218,9 @@ def batch_notify_explorer(folder_paths: List[str]) -> None:
 
 
 def refresh_icon_cache() -> None:
-    """Bütün Windows ikon keşini yeniləmək üçün siqnal göndərir."""
+    """Bütün sistem ikon keşini yeniləmək üçün siqnal göndərir."""
+    if not IS_WINDOWS:
+        return
     ctypes.windll.shell32.SHChangeNotify(
         SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT, None, None
     )
@@ -196,11 +236,21 @@ def apply_folder_color(
 ) -> str:
     """
     Qovluğa seçilmiş rəng, üslub və nişanı tətbiq edir.
-    Yaradılan gizli .ico faylının yolunu qaytarır.
+    Yaradılan gizli ikon faylının yolunu qaytarır.
     """
     norm_folder = normalize_folder_arg(folder_path)
     if not norm_folder or not os.path.isdir(norm_folder):
         raise FileNotFoundError(f"Qovluq tapılmadı: {folder_path}")
+
+    if not IS_WINDOWS:
+        std_hex = normalize_hex(hex_color)
+        style = style if style in STYLES else "win11"
+        badge = badge if badge in BADGES else "none"
+        out_png = apply_linux_folder_color(norm_folder, std_hex, style, badge)
+        if save_history:
+            record_history(norm_folder, std_hex, style, badge)
+        return out_png
+
     if _is_drive_root(norm_folder):
         raise ValueError(
             "Disk kökünə (məsələn C:\\ və ya D:\\) qovluq rəngi tətbiq edilə bilməz. "
@@ -331,10 +381,16 @@ def _fallback_write_desktop_ini(folder_path: str, ico_filename: str) -> None:
 def reset_folder_color(
     folder_path: str, notify: bool = True, update_history: bool = True
 ) -> None:
-    """Qovluğu standart Windows sarı qovluq görünüşünə qaytarır."""
+    """Qovluğu standart görünüşə qaytarır."""
     norm_folder = normalize_folder_arg(folder_path)
     if not norm_folder or not os.path.isdir(norm_folder):
         raise FileNotFoundError(f"Qovluq tapılmadı: {folder_path}")
+
+    if not IS_WINDOWS:
+        reset_linux_folder_color(norm_folder)
+        if update_history:
+            remove_from_history(norm_folder)
+        return
 
     ini_path = _unlock_desktop_ini(norm_folder)
 
@@ -398,6 +454,8 @@ def detect_folder_color(folder_path: str) -> Optional[Dict[str, str]]:
     norm_folder = normalize_folder_arg(folder_path)
     if not norm_folder or not os.path.isdir(norm_folder):
         return None
+    if not IS_WINDOWS:
+        return detect_linux_folder_color(norm_folder)
     pattern = os.path.join(glob.escape(norm_folder), f"{ICON_PREFIX}*.ico")
     matches = glob.glob(pattern)
     if not matches:
@@ -671,7 +729,9 @@ def _install_classic_cascading_menu(app_script_path: str) -> None:
 
 
 def is_context_menu_installed() -> bool:
-    """Sağ klik menyusunun (Windows 11 əsas menyu və ya Windows 10 kaskad menyu) aktivliyini yoxlayır."""
+    """Sağ klik menyusunun aktivliyini yoxlayır (Windows 11/10 və Linux)."""
+    if not IS_WINDOWS:
+        return is_linux_context_menu_installed()
     if is_win11_modern_menu_installed():
         return True
     return _is_classic_menu_installed()
@@ -682,6 +742,8 @@ def sync_context_menu_if_installed(app_script_path: str) -> None:
     Əgər sağ klik menyusu aktivdirsə, açılışda gecikmə və ya ikon sayrışması yaratmadan
     yalnız lazım olduqda hədəf ünvanını yeniləyir.
     """
+    if not IS_WINDOWS:
+        return
     if is_win11_modern_menu_installed():
         prepare_submenu_assets_and_helper(app_script_path)
         _uninstall_classic_menu()
@@ -708,7 +770,10 @@ def sync_context_menu_if_installed(app_script_path: str) -> None:
 
 
 def install_context_menu(app_script_path: str, allow_uac_prompt: bool = True) -> None:
-    """Windows 11 əsas menyusuna və ya Windows 10 kaskad sağ klik alt-menyusuna əlavə edir."""
+    """Windows 11/10 və ya Linux (Nautilus/Nemo/Caja/Dolphin) sağ klik alt-menyusunu qurur."""
+    if not IS_WINDOWS:
+        install_linux_context_menu(app_script_path)
+        return
     if is_windows_11():
         ok, _msg = install_win11_modern_menu(app_script_path, allow_uac_prompt=allow_uac_prompt)
         if ok:
@@ -721,7 +786,10 @@ def install_context_menu(app_script_path: str, allow_uac_prompt: bool = True) ->
 
 
 def uninstall_context_menu() -> None:
-    """Həm Windows 11 əsas sağ klik menyusundan, həm də Windows 10 kaskad menyudan silir."""
+    """Sağ klik menyusundan tamamilə silir (Windows və Linux)."""
+    if not IS_WINDOWS:
+        uninstall_linux_context_menu()
+        return
     _uninstall_classic_menu()
     uninstall_win11_modern_menu()
     refresh_icon_cache()

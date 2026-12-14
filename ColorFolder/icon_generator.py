@@ -693,6 +693,26 @@ def save_folder_ico(
     return ico_path
 
 
+def save_folder_png(
+    png_path: str,
+    hex_color: str,
+    style: str = "win11",
+    badge: str = "none",
+    output_size: int = 256,
+) -> str:
+    """Linux fayl menecerləri (Nautilus, Dolphin, Nemo, Thunar) üçün 256px RGBA .png ikonu saxlayır."""
+    img = render_folder_image(hex_color=hex_color, style=style, badge=badge, output_size=output_size)
+    img.save(png_path, format="PNG")
+    return png_path
+
+
+def save_app_png(png_path: str, output_size: int = 256) -> str:
+    """Linux pəncərə və menyu ikonu üçün .png loqosunu yaradır."""
+    logo = render_app_logo(output_size=output_size)
+    logo.save(png_path, format="PNG")
+    return png_path
+
+
 def render_app_logo(output_size: int = 256) -> Image.Image:
     """Tətbiqin özü üçün rəngarəng palitralı xüsusi qovluq loqosu yaradır."""
     work_size = 512

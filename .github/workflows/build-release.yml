@@ -1,0 +1,99 @@
+name: Build Windows & Linux Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build ColorFolder.exe
+        working-directory: ColorFolder
+        run: |
+          python -m PyInstaller --clean --noconfirm --noconsole --onefile --noupx `
+            --name "ColorFolder" `
+            --icon "app_icon.ico" `
+            --version-file "version_info.txt" `
+            "app.py"
+
+      - name: Build ColorFolder_NewYear.exe
+        working-directory: ColorFolder-New-Year
+        run: |
+          python -m PyInstaller --clean --noconfirm --noconsole --onefile --noupx `
+            --name "ColorFolder_NewYear" `
+            --icon "app_icon.ico" `
+            --version-file "version_info.txt" `
+            "app.py"
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ColorFolder-Windows-x64
+          path: |
+            ColorFolder/dist/ColorFolder.exe
+            ColorFolder-New-Year/dist/ColorFolder_NewYear.exe
+
+      - name: Attach Windows Binaries to Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ColorFolder/dist/ColorFolder.exe
+            ColorFolder-New-Year/dist/ColorFolder_NewYear.exe
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Tk & Pillow dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk python3-dev
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python packages
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build ColorFolder-linux-x64
+        working-directory: ColorFolder
+        run: |
+          python3 -m PyInstaller --clean --noconfirm --onefile --name "ColorFolder-linux-x64" "app.py"
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ColorFolder-Linux-x64
+          path: ColorFolder/dist/ColorFolder-linux-x64
+
+      - name: Attach Linux Binary to Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ColorFolder/dist/ColorFolder-linux-x64

@@ -1,5 +1,5 @@
 """
-ColorFolder (v2.5) — Müasir və ultra-sürətli Windows 10/11 masaüstü tətbiqi.
+ColorFolder (v2.5) — Müasir və ultra-sürətli Windows 10/11 & Linux masaüstü tətbiqi.
 Qovluqlara fərdi rəng, 3D üslub və nişan vermək üçün tam həll.
 """
 
@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-from ctypes import wintypes
 import math
 import os
 import sys
@@ -16,6 +15,10 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import colorchooser, filedialog, messagebox, ttk
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
+
+IS_WINDOWS = sys.platform == "win32"
+if IS_WINDOWS:
+    from ctypes import wintypes
 
 try:
     from PIL import Image, ImageDraw, ImageTk
@@ -32,12 +35,14 @@ from folder_manager import (
     apply_folder_color,
     batch_notify_explorer,
     detect_folder_color,
+    get_app_data_dir,
     get_app_icon_path,
     install_context_menu,
     is_context_menu_installed,
     load_custom_colors,
     load_history,
     normalize_folder_arg,
+    open_folder_in_file_manager,
     record_history_batch,
     refresh_icon_cache,
     remove_from_history_batch,
@@ -854,9 +859,13 @@ class ColorFolderApp:
                 pass
 
         try:
-            ico = get_app_icon_path()
-            if os.path.exists(ico):
-                root.iconbitmap(default=ico)
+            if IS_WINDOWS:
+                ico = get_app_icon_path()
+                if os.path.exists(ico):
+                    root.iconbitmap(default=ico)
+            else:
+                self._win_icon_ref = ImageTk.PhotoImage(render_app_logo(output_size=64))
+                root.iconphoto(True, self._win_icon_ref)
         except Exception:
             pass
         _enable_dark_titlebar(root)
@@ -1820,7 +1829,7 @@ class ColorFolderApp:
     def _on_open_in_explorer(self) -> None:
         targets = self._get_targets(prompt=False)
         if targets and os.path.isdir(targets[0]):
-            os.startfile(targets[0])
+            open_folder_in_file_manager(targets[0])
 
     def _get_targets(self, prompt: bool = True) -> List[str]:
         sel = list(self.tree.selection())
@@ -1862,8 +1871,9 @@ class ColorFolderApp:
         self.root.configure(cursor="watch")
         self.root.update_idletasks()
         try:
-            # .ico baytlarını yaddaşda 1 dəfə əvvəlcədən hazırla
-            build_folder_ico_bytes(self.selected_hex, self.selected_style, self.selected_badge)
+            if IS_WINDOWS:
+                # Windows-da .ico baytlarını yaddaşda 1 dəfə əvvəlcədən hazırla
+                build_folder_ico_bytes(self.selected_hex, self.selected_style, self.selected_badge)
             for folder in targets:
                 try:
                     apply_folder_color(
@@ -1928,7 +1938,8 @@ class ColorFolderApp:
     def _on_refresh_cache(self) -> None:
         refresh_icon_cache()
         self._update_tree_rows_inplace()
-        self._set_status("Windows Explorer ikon keşi yeniləndi.", "info")
+        msg = "Windows Explorer ikon keşi yeniləndi." if IS_WINDOWS else "Fayl meneceri ikonları yeniləndi."
+        self._set_status(msg, "info")
 
     def _refresh_ctx_btn(self) -> None:
         if is_context_menu_installed():
@@ -1952,10 +1963,11 @@ class ColorFolderApp:
                 self._set_status("Sağ klik menyusundan silindi.", "info")
             else:
                 install_context_menu(os.path.abspath(__file__))
-                self._set_status(
-                    "Hazırdır! İstənilən qovluğa sağ klikləyib birbaşa «Qovluq Rəngini Dəyiş» seçin.",
-                    "success",
-                )
+                if IS_WINDOWS:
+                    ok_msg = "Hazırdır! İstənilən qovluğa sağ klikləyib birbaşa «Qovluq Rəngini Dəyiş» seçin."
+                else:
+                    ok_msg = "Hazırdır! Nautilus/Nemo/Dolphin-də qovluğa sağ klikləyib «ColorFolder» seçin."
+                self._set_status(ok_msg, "success")
             self._refresh_ctx_btn()
         except Exception as exc:
             messagebox.showerror("Sağ klik xətası", f"Sağ klik menyusu yenilənə bilmədi:\n{exc}")
@@ -1988,8 +2000,7 @@ def _report_fatal(exc: BaseException) -> None:
     tb = traceback.format_exc()
     log_path = ""
     try:
-        d = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "QovluqRengi")
-        os.makedirs(d, exist_ok=True)
+        d = get_app_data_dir()
         log_path = os.path.join(d, "error.log")
         with open(log_path, "w", encoding="utf-8") as f:
             f.write(tb)
