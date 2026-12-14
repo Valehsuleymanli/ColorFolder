@@ -165,6 +165,30 @@ def _unlock_desktop_ini(folder_path: str) -> str:
     return ini_path
 
 
+def _ensure_unicode_desktop_ini(folder_path: str) -> str:
+    """
+    desktop.ini faylını UTF-16 LE BOM ilə hazırlayır.
+    Windows WritePrivateProfileStringW (SHGetSetFolderCustomSettings) yalnız fayl artıq
+    UTF-16 LE BOM ilə mövcud olduqda Azərbaycan/Unicode qovluq adlarını (ə, ö, ü, ğ, ş, İ)
+    '?' işarəsinə çevirmədən düzgün saxlayır.
+    """
+    ini_path = _unlock_desktop_ini(folder_path)
+    try:
+        if not os.path.exists(ini_path):
+            with open(ini_path, "wb") as f:
+                f.write(b"\xff\xfe")
+        else:
+            with open(ini_path, "rb") as f:
+                head = f.read(2)
+            if head not in (b"\xff\xfe", b"\xfe\xff"):
+                text = _read_ini_text(ini_path)
+                with open(ini_path, "w", encoding="utf-16") as f:
+                    f.write(text)
+    except OSError:
+        pass
+    return ini_path
+
+
 def _clear_old_icons(folder_path: str, keep_filename: Optional[str] = None) -> None:
     """Qovluqdakı köhnə gizli rəng ikonlarını təmizləyir (yeni yaradılanı saxlayır)."""
     pattern = os.path.join(glob.escape(folder_path), f"{ICON_PREFIX}*.ico")
@@ -273,21 +297,36 @@ def apply_folder_color(
     )
 
     _clear_old_icons(norm_folder, keep_filename=ico_filename)
-    ini_path = _unlock_desktop_ini(norm_folder)
+    ini_path = _ensure_unicode_desktop_ini(norm_folder)
 
+    # Tam yol (absolute path) istifadə et: nisbi adlar (relative path) Windows 10/11-də
+    # iconcache yenilənəndə və ya bir neçə dəfə açılıb-bağlananda standart sarı qovluğa qayıdır!
     fcs = SHFOLDERCUSTOMSETTINGS()
     fcs.dwSize = ctypes.sizeof(SHFOLDERCUSTOMSETTINGS)
     fcs.dwMask = FCSM_ICONFILE
-    fcs.pszIconFile = ico_filename
+    fcs.pszIconFile = ico_full_path
     fcs.cchIconFile = 0
     fcs.iIconIndex = 0
 
     hr = ctypes.windll.shell32.SHGetSetFolderCustomSettings(
         ctypes.byref(fcs), norm_folder, FCS_FORCEWRITE
     )
-    if hr != 0:
-        _fallback_write_desktop_ini(norm_folder, ico_filename)
+    need_fallback = hr != 0 or not os.path.exists(ini_path)
+    if not need_fallback:
+        try:
+            ini_text = _read_ini_text(ini_path)
+            if ico_full_path.lower() not in ini_text.lower():
+                need_fallback = True
+        except OSError:
+            need_fallback = True
+    if need_fallback:
+        _fallback_write_desktop_ini(norm_folder, ico_full_path)
 
+    # Rəsmi Shell API (PathMakeSystemFolderW) + ReadOnly atributu — Explorer desktop.ini-ni heç vaxt atlamasın
+    try:
+        ctypes.windll.shlwapi.PathMakeSystemFolderW(norm_folder)
+    except Exception:
+        pass
     cur_attr = ctypes.windll.kernel32.GetFileAttributesW(norm_folder)
     if cur_attr != INVALID_FILE_ATTRIBUTES:
         ctypes.windll.kernel32.SetFileAttributesW(

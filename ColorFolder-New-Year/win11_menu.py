@@ -152,6 +152,9 @@ public static class FolderHelper {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern bool SetFileAttributesW(string lpFileName, uint dwFileAttributes);
 
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PathMakeSystemFolderW(string pszPath);
+
     private const uint INVALID_ATTR = 0xFFFFFFFF;
     private const uint ATTR_READONLY = 0x01;
     private const uint ATTR_HIDDEN = 0x02;
@@ -227,6 +230,21 @@ public static class FolderHelper {
             if (a != INVALID_ATTR && (a & (ATTR_READONLY | ATTR_HIDDEN | ATTR_SYSTEM)) != 0)
                 SetFileAttributesW(iniPath, ATTR_NORMAL);
         }
+    }
+
+    private static void EnsureUnicodeIni(string iniPath) {
+        UnlockIni(iniPath);
+        try {
+            if (!File.Exists(iniPath)) {
+                File.WriteAllBytes(iniPath, new byte[] { 0xFF, 0xFE });
+            } else {
+                byte[] raw = File.ReadAllBytes(iniPath);
+                if (raw.Length < 2 || !((raw[0] == 0xFF && raw[1] == 0xFE) || (raw[0] == 0xFE && raw[1] == 0xFF))) {
+                    string txt = Encoding.Default.GetString(raw);
+                    File.WriteAllText(iniPath, txt, Encoding.Unicode);
+                }
+            }
+        } catch { }
     }
 
     private static void FallbackWriteDesktopIni(string iniPath, string icoName) {
@@ -335,7 +353,7 @@ public static class FolderHelper {
                 if (!Directory.Exists(folder) || IsDriveRoot(folder)) continue;
 
                 string iniPath = Path.Combine(folder, "desktop.ini");
-                UnlockIni(iniPath);
+                EnsureUnicodeIni(iniPath);
 
                 string icoName = ".qovluq_rengi_" + cleanHex + "_newyear_none_" + nonce + ".ico";
                 string destIco = Path.Combine(folder, icoName);
@@ -346,13 +364,14 @@ public static class FolderHelper {
                 SHFOLDERCUSTOMSETTINGS fcs = new SHFOLDERCUSTOMSETTINGS();
                 fcs.dwSize = (uint)Marshal.SizeOf(typeof(SHFOLDERCUSTOMSETTINGS));
                 fcs.dwMask = 0x00000010 | 0x00000004; // FCSM_ICONFILE | FCSM_INFOTIP
-                fcs.pszIconFile = icoName;
+                fcs.pszIconFile = destIco;
                 fcs.cchIconFile = 0;
                 fcs.iIconIndex = 0;
                 fcs.pszInfoTip = "Yeni \u0130l Qovlu\u011Fu \u2014 Xo\u015F Bayramlar!";
                 fcs.cchInfoTip = 0;
                 int hr = SHGetSetFolderCustomSettings(ref fcs, folder, 0x00000002);
-                if (hr != 0) FallbackWriteDesktopIni(iniPath, icoName);
+                if (hr != 0) FallbackWriteDesktopIni(iniPath, destIco);
+                try { PathMakeSystemFolderW(folder); } catch { }
 
                 uint dirAttr = GetFileAttributesW(folder);
                 if (dirAttr != INVALID_ATTR)
