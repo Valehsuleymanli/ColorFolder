@@ -1,11 +1,12 @@
 <div align="center">
   <img src="assets/logo.png" alt="ColorFolder Logo" width="110" />
   <h1>ColorFolder</h1>
-  <p><strong>Native Windows 10 &amp; Windows 11 Folder Colorizer with Cascading Right-Click Flyout Menu, 3D Styles &amp; Vector Badges</strong></p>
-  <p><em>Windows 10 və Windows 11 üçün qovluq rəngləmə, sağ klik rəng alt-menyusu, 3D üslublar və nişan dizayneri</em></p>
+  <p><strong>Cross-Platform Windows 10/11 &amp; Linux Folder Colorizer with Cascading Right-Click Flyout Menu, 3D Styles &amp; Vector Badges</strong></p>
+  <p><em>Windows 10/11 və Linux (GNOME, KDE, Cinnamon, XFCE, MATE) üçün qovluq rəngləmə, sağ klik rəng alt-menyusu, 3D üslublar və nişan dizayneri</em></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-0078D6?style=for-the-badge&logo=windows" alt="Windows 10/11" />
+    <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078D6?style=for-the-badge&logo=windows" alt="Windows 10/11" />
+    <img src="https://img.shields.io/badge/Linux-GNOME%20%7C%20KDE%20%7C%20Nemo%20%7C%20XFCE-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux" />
     <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+" />
     <img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge" alt="MIT License" />
     <img src="https://img.shields.io/badge/Release-v2.5-6366F1?style=for-the-badge" alt="v2.5" />
@@ -18,6 +19,7 @@
 
 - **Native Windows 11 Primary Context Menu (`IExplorerCommand`):** Appears directly on the **first-level** Windows 11 right-click menu (not hidden under *"Show more options"*) with a cascading color flyout submenu that colors folders in ~15 ms without opening the app.
 - **Windows 10 Cascading Context Menu:** Full `ExtendedSubCommandsKey` flyout submenu support on Windows 10 without requiring Administrator privileges.
+- **Full Linux Desktop Support:** Works natively on **GNOME (Nautilus)**, **KDE Plasma (Dolphin)**, **Cinnamon (Nemo)**, **XFCE (Thunar)**, and **MATE (Caja)** via `gio` metadata + `.directory` desktop entries and user-level right-click submenus (no `sudo` required).
 - **4 Distinct 3D Folder Styles:** **Windows 11 (3D Gradient)**, **Glossy Crystal**, **Retro Windows XP (Luna 2001)**, and **Minimal Flat** — rendered with supersampled anti-aliasing into multi-resolution `.ico` (`256×256` down to `16×16`).
 - **10 Crisp Vector Badges:** Star, Heart, Checkmark, Important, Lock, Code, Work, Media, Music, or Clean.
 - **18 Presets + Custom HEX Colors:** Live preview, instant HEX typing, and persistent custom color slots.
@@ -60,33 +62,40 @@ ColorFolder/
 
 ## 🚀 Quick Start (Run from Source)
 
-> **Requirements:** Windows 10 or Windows 11 (64-bit), Python 3.10+, and `.NET Framework 4.x` (built into Windows for compiling the native right-click menu helper).
-
+### Windows 10 / 11 (64-bit)
 ```bash
-# 1. Install dependencies
 pip install -r requirements.txt
-
-# 2. Run ColorFolder
 python ColorFolder/app.py
-
-# 3. Or run ColorFolder New Year
+# Or New Year Edition:
 python ColorFolder-New-Year/app.py
 ```
 
----
-
-## 🛠️ Build Standalone `.exe`
-
+### Linux (Ubuntu / Debian / Fedora / Arch)
 ```bash
-pip install pyinstaller pillow
+# Ubuntu / Debian / Mint:
+sudo apt install python3-tk python3-pil python3-pil.imagetk
+
+# Fedora:
+sudo dnf install python3-tkinter python3-pillow python3-pillow-tk
+
+# Arch / Manjaro:
+sudo pacman -S tk python-pillow
+
+# Run ColorFolder:
+python3 ColorFolder/app.py
 ```
 
-- **Main App:** Run `ColorFolder/build_exe.bat` → creates `ColorFolder.exe`
-- **New Year Edition:** Run `ColorFolder-New-Year/build_exe.bat` → creates `ColorFolder_NewYear.exe`
+---
 
-You can also push a version tag (e.g., `git tag v2.5 && git push origin v2.5`) to trigger the included GitHub Actions workflow (`.github/workflows/build-release.yml`), which automatically builds both executables on a Windows runner and attaches them to a GitHub Release.
+## 🛠️ Build Standalone Binary
+
+- **Windows:** Run `ColorFolder/build_exe.bat` → creates `ColorFolder.exe` (and `ColorFolder-New-Year/build_exe.bat` → `ColorFolder_NewYear.exe`)
+- **Linux:** Run `bash ColorFolder/build_linux.sh` → creates `dist/ColorFolder-linux-x64`
+
+You can also push a version tag (e.g., `git tag v2.5 && git push origin v2.5`) to trigger the included GitHub Actions workflow (`.github/workflows/build-release.yml`), which automatically builds **Windows `.exe` AND Linux `x64`** binaries and attaches them to a GitHub Release.
 
 ---
+
 ## 🤖 Development Note
 
 This project was designed, directed, and tested through **vibecoding (AI-assisted development)**.
