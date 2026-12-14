@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ColorFolder v2.5 — Windows Qovluqlarınıza Həyat və Rəng Verin</title>
+  <meta name="description" content="Windows 10 və Windows 11 üçün bir kliklə qovluq rəngləmə, sağ klik rəng alt-menyusu, Retro Windows XP daxil 4 fərqli 3D üslub və 10 nişan." />
+  <link rel="icon" href="assets/favicon.ico" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Hərəkətli ulduz fonu və Avrora işıqları -->
+  <canvas id="starfield" aria-hidden="true"></canvas>
+  <div class="aurora-wrap" aria-hidden="true">
+    <div class="aurora aurora-1"></div>
+    <div class="aurora aurora-2"></div>
+    <div class="aurora aurora-3"></div>
+  </div>
+
+  <!-- Yapışqan Şüşə (Glassmorphism) Naviqasiya -->
+  <header class="navbar" id="navbar">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <img src="assets/logo.png" alt="ColorFolder Loqo" class="brand-logo" />
+        <span class="brand-name">ColorFolder</span>
+        <span class="version-pill">v2.5</span>
+      </a>
+
+      <nav class="nav-links">
+        <a href="#studio">Canlı Studiya</a>
+        <a href="#context-demo">Sağ Klik Menyusu</a>
+        <a href="#styles">4 Üslub</a>
+        <a href="#features">Üstünlüklər</a>
+        <a href="#video">Reklam</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/Valehsuleymanli/ColorFolder/releases/latest" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
+          <span>⬇ Pulsuz Yüklə</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- 1. HERO BÖLMƏSİ -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="hero-badge reveal-up" style="--delay: 0.05s">
+            <span class="pulse-dot"></span>
+            <span>YENİ v2.5 — Ultra-Sürətli Mühərrik + Retro Windows XP + Windows 10/11 Rəng Alt-Menyusu</span>
+          </div>
+
+          <h1 class="hero-title reveal-up" style="--delay: 0.14s">
+            Darıxdırıcı sarı qovluqlara
+            <span class="gradient-text">həyat və rəng verin.</span>
+          </h1>
+
+          <p class="hero-sub reveal-up" style="--delay: 0.24s">
+            Windows 10 və Windows 11-də qovluğa <strong>sağ klikləyib birbaşa açılan rəng qutucuğundan</strong>
+            saniyənin onda biri ərzində rəng seçin — və ya qovluqları dizayner pəncərəsinə sürüşdürüb
+            <strong>4 fərqli 3D üslub</strong> və <strong>10 nişanla</strong> fərdiləşdirin.
+          </p>
+
+          <div class="hero-ctas reveal-up" style="--delay: 0.34s">
+            <a href="https://github.com/Valehsuleymanli/ColorFolder/releases/latest" target="_blank" rel="noopener" class="btn btn-glow btn-lg">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Pulsuz Yüklə (ZIP · Windows 10/11)</span>
+            </a>
+            <a href="#studio" class="btn btn-glass btn-lg">
+              <span>🎨 Brauzerdə Yoxla</span>
+            </a>
+          </div>
+
+          <div class="hero-stats reveal-up" style="--delay: 0.44s">
+            <div class="stat-item">
+              <strong class="stat-num">0.06s</strong>
+              <span>Sağ klikdən anında</span>
+            </div>
+            <div class="stat-sep"></div>
+            <div class="stat-item">
+              <strong class="stat-num">18+</strong>
+              <span>Hazır + Özəl HEX rəng</span>
+            </div>
+            <div class="stat-sep"></div>
+            <div class="stat-item">
+              <strong class="stat-num">4 Üslub</strong>
+              <span>Win11 · Kristal · XP · Mat</span>
+            </div>
+            <div class="stat-sep"></div>
+            <div class="stat-item">
+              <strong class="stat-num">0 Quraşdırma</strong>
+              <span>Tək müstəqil .EXE</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sağ 3D Orbit Səhnəsi -->
+        <div class="hero-stage-wrap reveal-scale" style="--delay: 0.2s">
+          <div class="hero-stage" id="heroTiltStage">
+            <div class="orbit-glow"></div>
+            <div class="orbit-ring orbit-ring-outer"></div>
+            <div class="orbit-ring orbit-ring-inner"></div>
+
+            <!-- Mərkəzi Loqo Pedestalı -->
+            <div class="center-pedestal">
+              <img src="assets/logo.png" alt="ColorFolder" class="center-logo" />
+              <div class="pedestal-tag">ColorFolder</div>
+            </div>
+
+            <!-- Ətrafda Üzən 3D Qovluqlar -->
+            <div class="floating-folder ff-1" data-depth="28">
+              <img src="assets/hero_pink.png" alt="Çəhrayı Ürək Qovluq" />
+              <span>Sevimlilər</span>
+            </div>
+            <div class="floating-folder ff-2" data-depth="42">
+              <img src="assets/hero_emerald.png" alt="Zümrüd Tamamlanıb Qovluq" />
+              <span>Layihə 2026</span>
+            </div>
+            <div class="floating-folder ff-3" data-depth="35">
+              <img src="assets/hero_xp.png" alt="Retro Windows XP Qovluq" />
+              <span>Retro XP</span>
+            </div>
+            <div class="floating-folder ff-4" data-depth="24">
+              <img src="assets/hero_orange.png" alt="Narıncı İş Qovluq" />
+              <span>İş & Müştəri</span>
+            </div>
+            <div class="floating-folder ff-5" data-depth="38">
+              <img src="assets/hero_cyan.png" alt="Səma Media Qovluq" />
+              <span>Montaj</span>
+            </div>
+            <div class="floating-folder ff-6" data-depth="30">
+              <img src="assets/hero_red.png" alt="Qırmızı Vacib Qovluq" />
+              <span>Təcili!</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- HƏRƏKƏTLİ KİNETİK LENT (MARQUEE) -->
+    <div class="marquee-bar" aria-hidden="true">
+      <div class="marquee-track">
+        <span>✦ Windows 11 Əsas Sağ Klik Menyusu</span>
+        <span>✦ Windows 10 Kaskad Rəng Menyusu</span>
+        <span>✦ Nostalji Retro Windows XP Üslubu</span>
+        <span>✦ Sürüşdür & Burax (Drag & Drop)</span>
+        <span>✦ Tətbiqi Açmadan 0.06 Saniyəyə Rəngləmə</span>
+        <span>✦ 10 Kəskin Vektor Nişan</span>
+        <span>✦ Qovluq Köçürüldükdə İtməyən Rənglər</span>
+        <span>✦ Quraşdırmasız Tək Fayl (.EXE)</span>
+        <!-- Sonsuz dövr üçün təkrar -->
+        <span>✦ Windows 11 Əsas Sağ Klik Menyusu</span>
+        <span>✦ Windows 10 Kaskad Rəng Menyusu</span>
+        <span>✦ Nostalji Retro Windows XP Üslubu</span>
+        <span>✦ Sürüşdür & Burax (Drag & Drop)</span>
+        <span>✦ Tətbiqi Açmadan 0.06 Saniyəyə Rəngləmə</span>
+        <span>✦ 10 Kəskin Vektor Nişan</span>
+        <span>✦ Qovluq Köçürüldükdə İtməyən Rənglər</span>
+        <span>✦ Quraşdırmasız Tək Fayl (.EXE)</span>
+      </div>
+    </div>
+
+    <!-- 2. CANLI İNTERAKTİV QOVLUQ STUDİYASI -->
+    <section class="section" id="studio">
+      <div class="container">
+        <div class="section-head reveal-up">
+          <span class="eyebrow">CANLI İNTERAKTİV SINAQ</span>
+          <h2>Öz qovluğunuzu <span class="gradient-text">elə indi dizayn edin</span></h2>
+          <p>Rəngə, üsluba (o cümlədən yeni <strong>Retro XP</strong> üslubuna!) və nişanlara klikləyin — qovluğun real vaxtda necə dəyişdiyini görün.</p>
+        </div>
+
+        <div class="studio-card reveal-up">
+          <!-- Sol: Canlı 3D Önizləmə Səhnəsi -->
+          <div class="studio-preview">
+            <div class="studio-glow" id="studioGlow"></div>
+            <div class="shockwave" id="studioShockwave"></div>
+
+            <div class="live-folder-holder" id="liveFolderHolder">
+              <!-- Dinamik SVG Qovluq (JS tərəfindən 4 üslub + 10 nişanla render olunur) -->
+              <div id="liveSvgMount" class="live-svg-mount"></div>
+            </div>
+
+            <input
+              type="text"
+              id="liveFolderName"
+              class="live-folder-input"
+              value="Layihələr 2026"
+              maxlength="24"
+              aria-label="Qovluq adı"
+            />
+
+            <div class="studio-meta-pills">
+              <span class="meta-pill" id="metaColorPill">#3B82F6 · Klassik Mavi</span>
+              <span class="meta-pill" id="metaStylePill">Windows 11 3D</span>
+              <span class="meta-pill" id="metaBadgePill">★ Seçilmiş</span>
+            </div>
+          </div>
+
+          <!-- Sağ: İdarəetmə Paneli -->
+          <div class="studio-controls">
+            <div class="control-group">
+              <div class="control-header">
+                <span class="control-label">1. RƏNG PALİTRASI</span>
+                <label class="custom-color-btn">
+                  <input type="color" id="customColorInput" value="#3B82F6" />
+                  <span class="custom-dot" id="customColorDot"></span>
+                  <span>Özəl Rəng Seç…</span>
+                </label>
+              </div>
+              <div class="swatch-grid" id="studioSwatches"></div>
+            </div>
+
+            <div class="control-group">
+              <div class="control-header">
+                <span class="control-label">2. QOVLUQ ÜSLUBU</span>
+                <span class="control-hint" id="styleHintText">3D Qradient</span>
+              </div>
+              <div class="style-grid" id="studioStyles">
+                <button type="button" class="style-btn active" data-style="win11">
+                  <strong>Windows 11</strong>
+                  <small>3D Qradient</small>
+                </button>
+                <button type="button" class="style-btn" data-style="glossy">
+                  <strong>Parlaq Kristal</strong>
+                  <small>Şüşə parıltısı</small>
+                </button>
+                <button type="button" class="style-btn" data-style="xp">
+                  <strong>Retro XP <em class="new-tag">YENİ</em></strong>
+                  <small>Klassik 2001</small>
+                </button>
+                <button type="button" class="style-btn" data-style="flat">
+                  <strong>Minimal Mat</strong>
+                  <small>Təmiz və düz</small>
+                </button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="control-header">
+                <span class="control-label">3. QOVLUQ ÜZƏRİNDƏ NİŞAN</span>
+                <span class="control-hint" id="badgeHintText">★ Ulduz</span>
+              </div>
+              <div class="badge-grid" id="studioBadges"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. SAĞ KLİK ALT-MENYU SİMULYATORU (WINDOWS 11 & WINDOWS 10) -->
+    <section class="section" id="context-demo">
+      <div class="container">
+        <div class="section-head reveal-up">
+          <span class="eyebrow">PƏNCƏRƏ AÇMADAN ANINDA RƏNGLƏMƏ</span>
+          <h2>Sağ klikləyin, üzərinə gəlin — <span class="gradient-text">rənglər yana açılsın!</span></h2>
+          <p>Həm <strong>Windows 11-in əsas menyusunda</strong> ("Daha fazla seçenek göster" basmadan!), həm də <strong>Windows 10-da</strong> işləyir. Aşağıdakı qovluqlara özünüz klikləyib sınaya bilərsiniz!</p>
+        </div>
+
+        <div class="explorer-sim reveal-up" id="explorerSim">
+          <div class="exp-titlebar">
+            <div class="exp-dots">
+              <span class="dot-red"></span>
+              <span class="dot-amber"></span>
+              <span class="dot-green"></span>
+            </div>
+            <div class="exp-title">Masaüstü — Windows Explorer (İnteraktiv Simulyator)</div>
+            <button type="button" class="sim-replay-btn" id="simAutoBtn">↻ Avto-Nümayiş</button>
+          </div>
+
+          <div class="exp-breadcrumb">
+            <span>Bu kompüter</span>
+            <span>›</span>
+            <span>Masaüstü</span>
+            <span class="exp-tip">💡 İstənilən qovluğa klikləyin (və ya sağ klikləyin)</span>
+          </div>
+
+          <div class="exp-canvas" id="expCanvas">
+            <!-- 4 Virtual Qovluq -->
+            <div class="exp-folder-item" data-idx="0">
+              <div class="exp-folder-ico" id="expIco0"></div>
+              <span class="exp-folder-name">Arxiv</span>
+            </div>
+            <div class="exp-folder-item selected" data-idx="1">
+              <div class="exp-folder-ico" id="expIco1"></div>
+              <span class="exp-folder-name">Layihə 2026</span>
+            </div>
+            <div class="exp-folder-item" data-idx="2">
+              <div class="exp-folder-ico" id="expIco2"></div>
+              <span class="exp-folder-name">Musiqi</span>
+            </div>
+            <div class="exp-folder-item" data-idx="3">
+              <div class="exp-folder-ico" id="expIco3"></div>
+              <span class="exp-folder-name">Şəkillər</span>
+            </div>
+
+            <!-- Windows 11 Əsas Kontekst Menyusu -->
+            <div class="win11-menu" id="simMainMenu">
+              <div class="win11-quickbar">
+                <span>✂ Kəs</span>
+                <span>⧉ Kopyala</span>
+                <span>✎ Adlandır</span>
+                <span>🗑 Sil</span>
+              </div>
+              <div class="win11-item"><span>📂</span><span>Aç</span></div>
+              <div class="win11-item"><span>📦</span><span>Sıxışdır…</span><i class="chev">›</i></div>
+              <div class="win11-item our-item active" id="simOurMenuRow">
+                <img src="assets/logo.png" alt="" />
+                <span>Qovluq Rəngini Dəyiş</span>
+                <i class="chev">›</i>
+              </div>
+              <div class="win11-item"><span>⬛</span><span>Terminalda Aç</span></div>
+              <div class="win11-item"><span>⚙</span><span>Xüsusiyyətlər</span></div>
+            </div>
+
+            <!-- Yana Açılan Rənglər Qutucuğu (Flyout Submenu) -->
+            <div class="win11-flyout" id="simFlyoutMenu">
+              <div id="simFlyoutColors"></div>
+              <div class="flyout-sep"></div>
+              <button type="button" class="flyout-row" data-reset="1">
+                <span class="mini-swatch" style="--sw:#F5C242"></span>
+                <span>Standart Rəngə Qaytar</span>
+              </button>
+              <a href="#studio" class="flyout-row flyout-open-app">
+                <img src="assets/logo.png" alt="" />
+                <span>Tətbiqi Aç…</span>
+              </a>
+            </div>
+
+            <!-- Animasiyalı Virtual Kursor -->
+            <div class="sim-cursor" id="simCursor" aria-hidden="true">
+              <svg width="28" height="36" viewBox="0 0 28 36" fill="none">
+                <path d="M3 2L3 27L9.8 20.8L14.4 31L18.8 29L14.2 19L23.5 19L3 2Z" fill="white" stroke="#0F172A" stroke-width="2.2" stroke-linejoin="round"/>
+              </svg>
+            </div>
+
+            <!-- Sürətli Toast Bildirişi -->
+            <div class="sim-toast" id="simToast">
+              <span class="sim-toast-check">✓</span>
+              <span id="simToastText">0.06 saniyəyə pəncərəsiz rəngləndi!</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. DÖRD FƏRQLİ 3D ÜSLUB (RETRO XP DAXİL!) -->
+    <section class="section" id="styles">
+      <div class="container">
+        <div class="section-head reveal-up">
+          <span class="eyebrow">4 İKONİK DİZAYN DİLİ</span>
+          <h2>Müasir Windows 11-dən <span class="gradient-text">nostalji Windows XP-yə qədər</span></h2>
+          <p>Zövqünüzə uyğun görünüşü seçin — hər bir ikon `256×256`-dan `16×16`-ya qədər bütün ölçülərdə büllur kimi kəskin yaradılır.</p>
+        </div>
+
+        <div class="styles-showcase-grid">
+          <article class="style-card tilt-card reveal-up" style="--delay: 0.05s">
+            <div class="style-card-glow" style="--g: #3B82F6"></div>
+            <img src="assets/style_win11.png" alt="Windows 11 3D Üslubu" class="style-card-img" />
+            <h3>Windows 11 (3D)</h3>
+            <p>Yumşaq qradient, içəridən görünən ağ sənəd vərəqi və təbii dərinlik kölgəsi.</p>
+          </article>
+
+          <article class="style-card tilt-card reveal-up" style="--delay: 0.14s">
+            <div class="style-card-glow" style="--g: #8B5CF6"></div>
+            <img src="assets/style_glossy.png" alt="Parlaq Kristal Üslubu" class="style-card-img" />
+            <h3>Parlaq Kristal</h3>
+            <p>Diaqonal şüşə əksi və yüksək dolğunluqlu neon rəng keçidləri.</p>
+          </article>
+
+          <article class="style-card tilt-card featured-xp reveal-up" style="--delay: 0.23s">
+            <span class="card-ribbon">YENİ · NOSTALJİ</span>
+            <div class="style-card-glow" style="--g: #F59E0B"></div>
+            <img src="assets/style_xp.png" alt="Retro Windows XP Üslubu" class="style-card-img" />
+            <h3>Retro (Windows XP)</h3>
+            <p>Əfsanəvi 2001 Luna üslubu: tünd kontur, xətli vərəq və 3D yarı-açıq maili ön qapaq.</p>
+          </article>
+
+          <article class="style-card tilt-card reveal-up" style="--delay: 0.32s">
+            <div class="style-card-glow" style="--g: #10B981"></div>
+            <img src="assets/style_flat.png" alt="Minimal Mat Üslubu" class="style-card-img" />
+            <h3>Minimal Mat</h3>
+            <p>Kölgəsiz, sakit və müasir düz (flat) dizayn sevənlər üçün təmiz görünüş.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. ÜSTÜNLÜKLƏR (MOTION BENTO GRID) -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head reveal-up">
+          <span class="eyebrow">NİYƏ COLORFOLDER?</span>
+          <h2>Sürətli, təhlükəsiz və <span class="gradient-text">xırdalıqlarına qədər düşünülmüş</span></h2>
+        </div>
+
+        <div class="bento-grid">
+          <div class="bento-card bento-wide reveal-up" style="--delay: 0.05s">
+            <div class="bento-text">
+              <span class="bento-tag">DRAG & DROP</span>
+              <h3>Sürüşdür & Burax ilə kütləvi rəngləmə</h3>
+              <p>Onlarla qovluğu Masaüstündən və ya Explorer-dən birbaşa pəncərəyə sürüşdürüb atın — tək kliklə hamısını rəngləyin və ya standart sarı görünüşə qaytarın.</p>
+            </div>
+            <div class="bento-visual drop-anim-box" aria-hidden="true">
+              <div class="drop-pill dp-1"><span class="dp-dot" style="--c:#3B82F6"></span>Layihələr<span>#3B82F6</span></div>
+              <div class="drop-pill dp-2"><span class="dp-dot" style="--c:#EC4899"></span>Şəkillər<span>#EC4899</span></div>
+              <div class="drop-pill dp-3"><span class="dp-dot" style="--c:#10B981"></span>Kodlar<span>#10B981</span></div>
+            </div>
+          </div>
+
+          <div class="bento-card reveal-up" style="--delay: 0.14s">
+            <span class="bento-tag">DAŞINA BİLƏN</span>
+            <h3>Qovluğu köçürsəniz də rəngi itmir</h3>
+            <p>İkon nisbi ünvanla qovluğun öz daxilində gizli sistem faylı kimi saxlanılır və mövcud Windows <code>desktop.ini</code> adlarını pozmur.</p>
+          </div>
+
+          <div class="bento-card reveal-up" style="--delay: 0.22s">
+            <span class="bento-tag">ADMİN TƏLƏB ETMİR</span>
+            <h3>Windows 10 & Windows 11 tam uyğunluq</h3>
+            <p>Həm Windows 11-in yeni menyusunda, həm də Windows 10-da yana açılan sürətli rənglər alt-menyusu qurur. <code>.exe</code> yerini dəyişsəniz özü avtomatik bərpa edir.</p>
+          </div>
+
+          <div class="bento-card bento-wide reveal-up" style="--delay: 0.30s">
+            <div class="bento-text">
+              <span class="bento-tag">QURAŞDIRMASIZ · PORTATİV</span>
+              <h3>Python və ya əlavə proqram lazım deyil</h3>
+              <p>Cəmi ~18 MB-lıq tək <code>ColorFolder.exe</code> faylıdır. Özünüz işlədin və ya ZIP paketini Telegram, WhatsApp və Discord vasitəsilə dostlarınıza göndərin.</p>
+            </div>
+            <div class="bento-badges" aria-hidden="true">
+              <span class="tech-chip">✓ Tək .EXE</span>
+              <span class="tech-chip">✓ Arxa fon yükü 0%</span>
+              <span class="tech-chip">✓ Offline işləyir</span>
+              <span class="tech-chip">✓ 100% Pulsuz</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. MOTION REKLAM VİDEOSU & YÜKLƏMƏ BÖLMƏSİ -->
+    <section class="section" id="video">
+      <div class="container">
+        <div class="video-Download-grid">
+          <div class="video-card reveal-up">
+            <div class="video-frame">
+              <video
+                id="promoVideo"
+                src="../reklam/QovluqRengi_Reklam.mp4"
+                poster="../reklam/QovluqRengi_Poster.png"
+                controls
+                playsinline
+                preload="metadata"
+              ></video>
+            </div>
+            <div class="video-caption">
+              <span>🎬 Rəsmi Motion Reklam çarxı (1080×1080 · Səsli)</span>
+            </div>
+          </div>
+
+          <div class="download-cta-card reveal-up" id="download" style="--delay: 0.12s">
+            <img src="assets/logo.png" alt="ColorFolder" class="dl-logo" />
+            <span class="eyebrow">SON BURAXILIŞ · V2.5</span>
+            <h2>İndi yükləyin və Masaüstünüzü <span class="gradient-text">rəngləndirin</span></h2>
+            <p>Quraşdırma tələb etmir. Yükləyin, açın və ilk qovluğunuzu saniyələr içində fərdiləşdirin.</p>
+
+            <div class="dl-buttons">
+              <a href="https://github.com/Valehsuleymanli/ColorFolder/releases/latest" target="_blank" rel="noopener" class="btn btn-glow btn-lg btn-block">
+                <span>⬇ ColorFolder_Paylasim.zip Yüklə</span>
+              </a>
+              <a href="https://github.com/Valehsuleymanli/ColorFolder/releases/latest" target="_blank" rel="noopener" class="btn btn-glass btn-lg btn-block">
+                <span>⚡ Birbaşa ColorFolder.exe</span>
+              </a>
+            </div>
+
+            <ul class="dl-checks">
+              <li><span>✓</span> Windows 10 və Windows 11 (64-bit)</li>
+              <li><span>✓</span> Sağ klik alt-menyusu + Retro XP üslubu daxildir</li>
+              <li><span>✓</span> Reklamsız, izləməsiz və tamamilə pulsuz</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/logo.png" alt="" />
+        <span>ColorFolder v2.5</span>
+      </div>
+      <p>Windows qovluqlarınız üçün sevgi və dəqiqliklə hazırlandı.</p>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
