@@ -25,6 +25,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -87,6 +88,7 @@ public static class Native {
     public const int WS_EX_NOACTIVATE = 0x08000000;
     public const uint GA_ROOT = 2;
     public const uint SHGFI_ICON = 0x100;
+    public const uint SHGFI_LARGEICON = 0x0;
     public const uint SHGFI_SMALLICON = 0x1;
     public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_HIDE = 0;
@@ -101,14 +103,28 @@ public static class Native {
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
 
     public static void EnablePerMonitorDpi() {
         try {
-            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
             if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return;
         } catch { }
         try { SetProcessDPIAware(); } catch { }
     }
+
+    public static float GetScaleForPoint(Point pt, IntPtr fallbackHwnd) {
+        try {
+            POINT np = new POINT { X = pt.X, Y = pt.Y };
+            IntPtr h = WindowFromPoint(np);
+            if (h == IntPtr.Zero) h = fallbackHwnd;
+            if (h != IntPtr.Zero) {
+                uint dpi = GetDpiForWindow(h);
+                if (dpi >= 96 && dpi <= 480) return dpi / 96f;
+            }
+        } catch { }
+        return 1.0f;
+    }
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SHGetFileInfoW(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
     [DllImport("oleacc.dll")]
@@ -125,10 +141,11 @@ public static class Native {
         return sb.ToString();
     }
 
-    public static Bitmap GetSmallShellIcon(string path) {
+    public static Bitmap GetShellIcon(string path, bool large) {
         try {
             SHFILEINFO sfi = new SHFILEINFO();
-            IntPtr res = SHGetFileInfoW(path, 0, ref sfi, (uint)Marshal.SizeOf(typeof(SHFILEINFO)), SHGFI_ICON | SHGFI_SMALLICON);
+            uint flags = SHGFI_ICON | (large ? SHGFI_LARGEICON : SHGFI_SMALLICON);
+            IntPtr res = SHGetFileInfoW(path, 0, ref sfi, (uint)Marshal.SizeOf(typeof(SHFILEINFO)), flags);
             if (res != IntPtr.Zero && sfi.hIcon != IntPtr.Zero) {
                 try {
                     using (Icon ic = Icon.FromHandle(sfi.hIcon)) {
@@ -142,13 +159,17 @@ public static class Native {
         return null;
     }
 
-    public static void EnableRoundedCorners(IntPtr hwnd) {
+    public static bool EnableFluentWindowChrome(IntPtr hwnd, Color borderCol) {
+        bool roundedOk = false;
         try {
             int pref = 2; // DWMWCP_ROUND
-            DwmSetWindowAttribute(hwnd, 33, ref pref, sizeof(int));
+            roundedOk = (DwmSetWindowAttribute(hwnd, 33, ref pref, sizeof(int)) == 0);
             int dark = 1;
             DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+            int colorRef = borderCol.R | (borderCol.G << 8) | (borderCol.B << 16);
+            DwmSetWindowAttribute(hwnd, 34, ref colorRef, sizeof(int)); // DWMWA_BORDER_COLOR
         } catch { }
+        return roundedOk;
     }
 }
 
@@ -296,85 +317,69 @@ public static class FolderResolver {
 }
 
 public class PeekPopupForm : Form {
-    private readonly Panel _headerPanel;
-    private readonly Label _titleLbl;
-    private readonly Label _countLbl;
-    private readonly Label _openBtn;
-    private readonly Panel _listHost;
-    private readonly List<Bitmap> _rowIcons = new List<Bitmap>();
-    private string _currentFolder = "";
+    private class EntryItem {
+        public string Name;
+        public string FullPath;
+        public bool IsFolder;
+        public string MetaText;
+        public Bitmap Icon;
+    }
 
-    private static readonly Color BgMain = Color.FromArgb(15, 23, 42);
-    private static readonly Color BgHeader = Color.FromArgb(20, 30, 54);
-    private static readonly Color BgHover = Color.FromArgb(34, 48, 82);
-    private static readonly Color BorderCol = Color.FromArgb(56, 72, 110);
-    private static readonly Color TextMain = Color.FromArgb(241, 245, 249);
-    private static readonly Color TextMuted = Color.FromArgb(148, 163, 192);
-    private static readonly Color AccentCol = Color.FromArgb(99, 102, 241);
+    private readonly List<EntryItem> _items = new List<EntryItem>();
+    private readonly Stack<string> _navStack = new Stack<string>();
+    private Bitmap _folderHeroIcon = null;
+    private string _currentFolder = "";
+    private string _folderTitle = "";
+    private string _subtitleText = "";
+    private Color _accent = Color.FromArgb(99, 102, 241);
+    private float _scale = 1.0f;
+    private bool _dwmRounded = false;
+
+    private int _hoverRow = -1;
+    private bool _hoverRowDrill = false;
+    private bool _hoverOpenBtn = false;
+    private bool _hoverBackBtn = false;
+    private int _scrollOffset = 0;
+    private int _maxScroll = 0;
+
+    private Rectangle _openBtnRect;
+    private Rectangle _backBtnRect;
+    private Rectangle _listAreaRect;
+    private int _rowH;
+    private int _rowStep;
+
+    private readonly System.Windows.Forms.Timer _fadeTimer;
+
+    private static readonly Color BgApp = Color.FromArgb(11, 16, 32);
+    private static readonly Color BgCardTop = Color.FromArgb(19, 27, 50);
+    private static readonly Color BgRowHover = Color.FromArgb(27, 38, 68);
+    private static readonly Color BgPill = Color.FromArgb(24, 34, 62);
+    private static readonly Color BorderDark = Color.FromArgb(42, 55, 88);
+    private static readonly Color TextPrimary = Color.FromArgb(241, 245, 249);
+    private static readonly Color TextSecondary = Color.FromArgb(148, 163, 192);
+    private static readonly Color TextMuted = Color.FromArgb(100, 116, 139);
+    private static readonly Color DefaultAccent = Color.FromArgb(99, 102, 241);
+
+    private int S(float v) { return Math.Max(1, (int)Math.Round(v * _scale)); }
 
     public PeekPopupForm() {
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        BackColor = BgMain;
-        Padding = new Padding(1);
+        BackColor = BgApp;
         DoubleBuffered = true;
-        Size = new Size(276, 180);
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        Size = new Size(320, 220);
 
-        _headerPanel = new Panel {
-            Dock = DockStyle.Top,
-            Height = 40,
-            BackColor = BgHeader,
-            Padding = new Padding(10, 6, 8, 6)
+        _fadeTimer = new System.Windows.Forms.Timer { Interval = 16 };
+        _fadeTimer.Tick += (s, e) => {
+            if (Opacity < 0.97) {
+                Opacity = Math.Min(0.98, Opacity + 0.24);
+            } else {
+                Opacity = 0.98;
+                _fadeTimer.Stop();
+            }
         };
-
-        _openBtn = new Label {
-            Text = "A\u00E7 \u2197",
-            Dock = DockStyle.Right,
-            Width = 46,
-            TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = Color.FromArgb(165, 180, 252),
-            BackColor = Color.FromArgb(30, 41, 74),
-            Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold),
-            Cursor = Cursors.Hand
-        };
-        _openBtn.Click += (s, e) => OpenTarget(_currentFolder);
-        _openBtn.MouseEnter += (s, e) => { _openBtn.BackColor = AccentCol; _openBtn.ForeColor = Color.White; };
-        _openBtn.MouseLeave += (s, e) => { _openBtn.BackColor = Color.FromArgb(30, 41, 74); _openBtn.ForeColor = Color.FromArgb(165, 180, 252); };
-
-        _titleLbl = new Label {
-            Dock = DockStyle.Top,
-            Height = 16,
-            ForeColor = TextMain,
-            Font = new Font("Segoe UI Semibold", 9.2f, FontStyle.Bold),
-            AutoEllipsis = true
-        };
-        _countLbl = new Label {
-            Dock = DockStyle.Bottom,
-            Height = 13,
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 7.6f)
-        };
-
-        Panel titleWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(0, 0, 6, 0) };
-        titleWrap.Controls.Add(_titleLbl);
-        titleWrap.Controls.Add(_countLbl);
-
-        _headerPanel.Controls.Add(titleWrap);
-        _headerPanel.Controls.Add(_openBtn);
-
-        Panel sep = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = BorderCol };
-
-        _listHost = new Panel {
-            Dock = DockStyle.Fill,
-            AutoScroll = true,
-            BackColor = BgMain,
-            Padding = new Padding(4, 4, 4, 4)
-        };
-
-        Controls.Add(_listHost);
-        Controls.Add(sep);
-        Controls.Add(_headerPanel);
     }
 
     protected override CreateParams CreateParams {
@@ -389,29 +394,65 @@ public class PeekPopupForm : Form {
 
     protected override void OnHandleCreated(EventArgs e) {
         base.OnHandleCreated(e);
-        Native.EnableRoundedCorners(this.Handle);
+        _dwmRounded = Native.EnableFluentWindowChrome(this.Handle, BorderDark);
     }
 
-    protected override void OnPaint(PaintEventArgs e) {
-        base.OnPaint(e);
-        using (Pen p = new Pen(BorderCol, 1f)) {
-            e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+    private static GraphicsPath RoundRect(RectangleF r, float rad) {
+        GraphicsPath gp = new GraphicsPath();
+        float d = Math.Min(rad * 2f, Math.Min(r.Width, r.Height));
+        if (d <= 1f) { gp.AddRectangle(r); return gp; }
+        gp.AddArc(r.X, r.Y, d, d, 180, 90);
+        gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        gp.CloseFigure();
+        return gp;
+    }
+
+    private static Color DetectFolderAccent(string folderPath) {
+        try {
+            string[] icos = Directory.GetFiles(folderPath, ".qovluq_rengi_*.ico");
+            if (icos != null && icos.Length > 0) {
+                string fn = Path.GetFileName(icos[0]);
+                const string pfx = ".qovluq_rengi_";
+                if (fn.StartsWith(pfx) && fn.Length >= pfx.Length + 6) {
+                    int rgb = Convert.ToInt32(fn.Substring(pfx.Length, 6), 16);
+                    int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+                    double lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+                    if (lum < 0.22) {
+                        r = Math.Min(255, r + 75);
+                        g = Math.Min(255, g + 85);
+                        b = Math.Min(255, b + 115);
+                    }
+                    return Color.FromArgb(r, g, b);
+                }
+            }
+        } catch { }
+        return DefaultAccent;
+    }
+
+    private static string FormatSize(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return (kb < 10 ? kb.ToString("0.0") : ((int)Math.Round(kb)).ToString()) + " KB";
+        double mb = kb / 1024.0;
+        if (mb < 1024) return (mb < 10 ? mb.ToString("0.0") : ((int)Math.Round(mb)).ToString()) + " MB";
+        double gb = mb / 1024.0;
+        return gb.ToString("0.0") + " GB";
+    }
+
+    private void ClearData() {
+        foreach (EntryItem it in _items) {
+            if (it.Icon != null) { try { it.Icon.Dispose(); } catch { } }
+        }
+        _items.Clear();
+        if (_folderHeroIcon != null) {
+            try { _folderHeroIcon.Dispose(); } catch { }
+            _folderHeroIcon = null;
         }
     }
 
-    private void ClearRows() {
-        _listHost.SuspendLayout();
-        while (_listHost.Controls.Count > 0) {
-            Control c = _listHost.Controls[0];
-            _listHost.Controls.RemoveAt(0);
-            c.Dispose();
-        }
-        foreach (Bitmap b in _rowIcons) { try { b.Dispose(); } catch { } }
-        _rowIcons.Clear();
-        _listHost.ResumeLayout();
-    }
-
-    private void OpenTarget(string path) {
+    private void OpenExternal(string path) {
         HidePopup();
         if (string.IsNullOrEmpty(path)) return;
         try {
@@ -422,12 +463,32 @@ public class PeekPopupForm : Form {
     }
 
     public void ShowForFolder(string folderPath, Rectangle anchorRect) {
-        _currentFolder = folderPath;
-        ClearRows();
+        _navStack.Clear();
+        Point center = new Point(anchorRect.Left + anchorRect.Width / 2, anchorRect.Top + anchorRect.Height / 2);
+        _scale = Native.GetScaleForPoint(center, this.Handle);
+        LoadFolderContent(folderPath, anchorRect, true);
+    }
 
-        string fname = Path.GetFileName(folderPath.TrimEnd('\\'));
-        if (string.IsNullOrEmpty(fname)) fname = folderPath;
-        _titleLbl.Text = fname;
+    private void LoadFolderContent(string folderPath, Rectangle anchorRect, bool reposition) {
+        _currentFolder = folderPath;
+        _hoverRow = -1;
+        _hoverRowDrill = false;
+        _hoverOpenBtn = false;
+        _hoverBackBtn = false;
+        _scrollOffset = 0;
+        ClearData();
+
+        _accent = DetectFolderAccent(folderPath);
+        Color tintedBorder = Color.FromArgb(
+            (BorderDark.R * 2 + _accent.R) / 3,
+            (BorderDark.G * 2 + _accent.G) / 3,
+            (BorderDark.B * 2 + _accent.B) / 3
+        );
+        _dwmRounded = Native.EnableFluentWindowChrome(this.Handle, tintedBorder);
+
+        _folderHeroIcon = Native.GetShellIcon(folderPath, true);
+        _folderTitle = Path.GetFileName(folderPath.TrimEnd('\\'));
+        if (string.IsNullOrEmpty(_folderTitle)) _folderTitle = folderPath;
 
         List<DirectoryInfo> dirs = new List<DirectoryInfo>();
         List<FileInfo> files = new List<FileInfo>();
@@ -449,108 +510,403 @@ public class PeekPopupForm : Form {
         dirs.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
         files.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
 
-        int total = dirs.Count + files.Count;
-        _countLbl.Text = (total == 0) ? "Bo\u015F qovluq" : (total + " element  \u00B7  a\u00E7maq \u00FC\u00E7\u00FCn klikl\u0259yin");
-
-        const int MAX_ROWS = 40;
-        int rowHeight = 30;
-        int y = 4;
-
-        _listHost.SuspendLayout();
-        if (total == 0) {
-            Label empty = new Label {
-                Text = "Bu qovluq bo\u015Fdur",
-                ForeColor = TextMuted,
-                Font = new Font("Segoe UI", 8.8f),
-                TextAlign = ContentAlignment.MiddleCenter,
-                Size = new Size(256, 44),
-                Location = new Point(4, 6)
-            };
-            _listHost.Controls.Add(empty);
-            y = 56;
+        if (dirs.Count == 0 && files.Count == 0) {
+            _subtitleText = "Bo\u015F qovluq";
         } else {
-            int added = 0;
-            List<FileSystemInfo> all = new List<FileSystemInfo>(dirs.Count + files.Count);
-            all.AddRange(dirs);
-            all.AddRange(files);
-
-            foreach (FileSystemInfo item in all) {
-                if (added >= MAX_ROWS) break;
-                string full = item.FullName;
-                string labelText = item.Name;
-                Bitmap ico = Native.GetSmallShellIcon(full);
-                if (ico != null) _rowIcons.Add(ico);
-
-                Panel row = new Panel {
-                    Location = new Point(4, y),
-                    Size = new Size(252, rowHeight),
-                    BackColor = BgMain,
-                    Cursor = Cursors.Hand
-                };
-                PictureBox pb = new PictureBox {
-                    Location = new Point(7, 7),
-                    Size = new Size(16, 16),
-                    SizeMode = PictureBoxSizeMode.Zoom,
-                    Image = ico,
-                    BackColor = Color.Transparent
-                };
-                Label lbl = new Label {
-                    Text = labelText,
-                    Location = new Point(29, 0),
-                    Size = new Size(218, rowHeight),
-                    TextAlign = ContentAlignment.MiddleLeft,
-                    ForeColor = (item is DirectoryInfo) ? Color.FromArgb(253, 224, 71) : TextMain,
-                    Font = new Font("Segoe UI", 8.8f),
-                    AutoEllipsis = true,
-                    BackColor = Color.Transparent
-                };
-
-                EventHandler enter = (s, e) => { row.BackColor = BgHover; };
-                EventHandler leave = (s, e) => { row.BackColor = BgMain; };
-                EventHandler click = (s, e) => OpenTarget(full);
-
-                row.MouseEnter += enter; row.MouseLeave += leave; row.Click += click;
-                pb.MouseEnter += enter; pb.MouseLeave += leave; pb.Click += click;
-                lbl.MouseEnter += enter; lbl.MouseLeave += leave; lbl.Click += click;
-
-                row.Controls.Add(pb);
-                row.Controls.Add(lbl);
-                _listHost.Controls.Add(row);
-
-                y += rowHeight + 2;
-                added++;
-            }
+            List<string> parts = new List<string>();
+            if (dirs.Count > 0) parts.Add(dirs.Count + " qovluq");
+            if (files.Count > 0) parts.Add(files.Count + " fayl");
+            _subtitleText = string.Join("  \u00B7  ", parts.ToArray());
         }
-        _listHost.ResumeLayout();
 
-        int popupW = 278;
-        int contentH = Math.Min(310, Math.Max(66, y + 6));
-        int popupH = 42 + contentH;
+        const int MAX_ITEMS = 60;
+        int count = 0;
+        foreach (DirectoryInfo d in dirs) {
+            if (count >= MAX_ITEMS) break;
+            _items.Add(new EntryItem {
+                Name = d.Name,
+                FullPath = d.FullName,
+                IsFolder = true,
+                MetaText = "\u203A",
+                Icon = Native.GetShellIcon(d.FullName, true)
+            });
+            count++;
+        }
+        foreach (FileInfo f in files) {
+            if (count >= MAX_ITEMS) break;
+            string sz = "";
+            try { sz = FormatSize(f.Length); } catch { }
+            _items.Add(new EntryItem {
+                Name = f.Name,
+                FullPath = f.FullName,
+                IsFolder = false,
+                MetaText = sz,
+                Icon = Native.GetShellIcon(f.FullName, true)
+            });
+            count++;
+        }
+
+        int popupW = S(320);
+        int headerH = S(62);
+        int footerH = (_items.Count > 0) ? S(26) : 0;
+        _rowH = S(36);
+        _rowStep = S(38);
+
+        int totalRowsH = (_items.Count == 0) ? S(76) : (_items.Count * _rowStep + S(8));
+        int maxListH = S(276);
+        int listH = Math.Min(maxListH, totalRowsH);
+        _maxScroll = Math.Max(0, totalRowsH - listH);
+
+        int popupH = headerH + listH + footerH;
+        _listAreaRect = new Rectangle(S(8), headerH + S(4), popupW - S(16), listH - S(6));
+
+        int btnW = S(58), btnH = S(28);
+        _openBtnRect = new Rectangle(popupW - btnW - S(12), (headerH - btnH) / 2, btnW, btnH);
+        _backBtnRect = (_navStack.Count > 0)
+            ? new Rectangle(S(10), (headerH - S(28)) / 2, S(26), S(28))
+            : Rectangle.Empty;
+
         Size = new Size(popupW, popupH);
 
-        // Ekran kənarlarından çıxmaması üçün ağıllı mövqeləndirmə
-        Screen scr = Screen.FromPoint(new Point(anchorRect.Left + anchorRect.Width / 2, anchorRect.Top + anchorRect.Height / 2));
-        Rectangle wa = scr.WorkingArea;
-        int px = anchorRect.Right + 8;
-        if (px + popupW > wa.Right - 6)
-            px = anchorRect.Left - popupW - 8;
-        if (px < wa.Left + 6)
-            px = Math.Max(wa.Left + 6, Math.Min(wa.Right - popupW - 6, anchorRect.Left));
+        if (reposition) {
+            Screen scr = Screen.FromPoint(new Point(anchorRect.Left + anchorRect.Width / 2, anchorRect.Top + anchorRect.Height / 2));
+            Rectangle wa = scr.WorkingArea;
+            int px = anchorRect.Right + S(10);
+            if (px + popupW > wa.Right - S(8))
+                px = anchorRect.Left - popupW - S(10);
+            if (px < wa.Left + S(8))
+                px = Math.Max(wa.Left + S(8), Math.Min(wa.Right - popupW - S(8), anchorRect.Left));
 
-        int py = anchorRect.Top - 4;
-        if (py + popupH > wa.Bottom - 6)
-            py = wa.Bottom - popupH - 6;
-        if (py < wa.Top + 6)
-            py = wa.Top + 6;
+            int py = anchorRect.Top - S(6);
+            if (py + popupH > wa.Bottom - S(8))
+                py = wa.Bottom - popupH - S(8);
+            if (py < wa.Top + S(8))
+                py = wa.Top + S(8);
 
-        Location = new Point(px, py);
-        Native.ShowWindow(this.Handle, Native.SW_SHOWNOACTIVATE);
+            Location = new Point(px, py);
+            Opacity = 0.25;
+            Native.ShowWindow(this.Handle, Native.SW_SHOWNOACTIVATE);
+            _fadeTimer.Start();
+        }
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+        int w = Width, h = Height;
+        int headerH = S(62);
+        int footerH = (_items.Count > 0) ? S(26) : 0;
+
+        g.Clear(BgApp);
+
+        // 1. Yuxarı Başlıq Qradienti + Qovluq Rəngində Parıltı (Ambient Accent Glow)
+        Rectangle hdrRect = new Rectangle(0, 0, w, headerH);
+        using (LinearGradientBrush hdrGrad = new LinearGradientBrush(
+            hdrRect,
+            Color.FromArgb(42, _accent),
+            Color.FromArgb(0, _accent),
+            LinearGradientMode.Vertical)) {
+            g.FillRectangle(hdrGrad, hdrRect);
+        }
+        using (Pen topAccentLine = new Pen(Color.FromArgb(140, _accent), S(2f))) {
+            g.DrawLine(topAccentLine, S(16), 1, w - S(16), 1);
+        }
+
+        int leftX = S(12);
+        if (!_backBtnRect.IsEmpty) {
+            using (GraphicsPath bp = RoundRect(_backBtnRect, S(7)))
+            using (SolidBrush bb = new SolidBrush(_hoverBackBtn ? Color.FromArgb(65, _accent) : BgPill))
+            using (Pen bpen = new Pen(Color.FromArgb(_hoverBackBtn ? 150 : 60, _accent), 1f)) {
+                g.FillPath(bb, bp);
+                g.DrawPath(bpen, bp);
+            }
+            using (Font bf = new Font("Segoe UI Semibold", 11f, FontStyle.Bold))
+            using (SolidBrush tf = new SolidBrush(TextPrimary)) {
+                StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                g.DrawString("\u2039", bf, tf, _backBtnRect, sf);
+            }
+            leftX = _backBtnRect.Right + S(8);
+        }
+
+        // Qovluğun öz 3D ikonu + şüşə kapsul fonu
+        int icoBox = S(38);
+        Rectangle icoBoxRect = new Rectangle(leftX, (headerH - icoBox) / 2, icoBox, icoBox);
+        using (GraphicsPath ip = RoundRect(icoBoxRect, S(10)))
+        using (SolidBrush ib = new SolidBrush(Color.FromArgb(34, _accent)))
+        using (Pen ipen = new Pen(Color.FromArgb(75, _accent), 1f)) {
+            g.FillPath(ib, ip);
+            g.DrawPath(ipen, ip);
+        }
+        if (_folderHeroIcon != null) {
+            int isz = S(26);
+            g.DrawImage(_folderHeroIcon, icoBoxRect.X + (icoBox - isz) / 2, icoBoxRect.Y + (icoBox - isz) / 2, isz, isz);
+        }
+
+        // Başlıq və say mətni
+        int textLeft = icoBoxRect.Right + S(10);
+        int textMaxW = Math.Max(S(60), _openBtnRect.Left - textLeft - S(8));
+        using (Font titleFont = new Font("Segoe UI Semibold", 10f, FontStyle.Bold))
+        using (Font subFont = new Font("Segoe UI", 8f)) {
+            TextRenderer.DrawText(
+                g, _folderTitle, titleFont,
+                new Rectangle(textLeft, S(11), textMaxW, S(22)),
+                TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
+            );
+            TextRenderer.DrawText(
+                g, _subtitleText, subFont,
+                new Rectangle(textLeft, S(33), textMaxW, S(18)),
+                TextSecondary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
+            );
+        }
+
+        // "Aç ↗" müasir həb (pill) düyməsi
+        using (GraphicsPath op = RoundRect(_openBtnRect, S(8))) {
+            Color btnFill1 = _hoverOpenBtn ? _accent : Color.FromArgb(38, _accent);
+            Color btnFill2 = _hoverOpenBtn ? Color.FromArgb(Math.Max(0, _accent.R - 25), Math.Max(0, _accent.G - 25), Math.Min(255, _accent.B + 15)) : BgPill;
+            using (LinearGradientBrush ob = new LinearGradientBrush(_openBtnRect, btnFill1, btnFill2, LinearGradientMode.Horizontal)) {
+                g.FillPath(ob, op);
+            }
+            using (Pen openPen = new Pen(Color.FromArgb(_hoverOpenBtn ? 220 : 110, _accent), 1f)) {
+                g.DrawPath(openPen, op);
+            }
+        }
+        using (Font of = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold)) {
+            TextRenderer.DrawText(
+                g, "A\u00E7 \u2197", of, _openBtnRect,
+                _hoverOpenBtn ? Color.White : Color.FromArgb(224, 231, 255),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+            );
+        }
+
+        // Ayırıcı incə xətt
+        using (Pen sepPen = new Pen(Color.FromArgb(45, 148, 163, 192), 1f)) {
+            g.DrawLine(sepPen, S(12), headerH, w - S(12), headerH);
+        }
+
+        // 2. Siyahı Sahəsi (Clipped & Custom-Scrolled)
+        GraphicsState st = g.Save();
+        g.SetClip(_listAreaRect);
+
+        if (_items.Count == 0) {
+            using (Font ef = new Font("Segoe UI", 9f)) {
+                TextRenderer.DrawText(
+                    g, "Bu qovluq hazırda bo\u015Fdur", ef, _listAreaRect, TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+                );
+            }
+        } else {
+            using (Font rowFont = new Font("Segoe UI", 9f))
+            using (Font rowBold = new Font("Segoe UI Semibold", 9f, FontStyle.Bold))
+            using (Font metaFont = new Font("Segoe UI", 7.8f))
+            using (Font arrowFont = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold)) {
+                int rightMargin = (_maxScroll > 0) ? S(10) : S(2);
+                int rowW = _listAreaRect.Width - rightMargin;
+
+                for (int i = 0; i < _items.Count; i++) {
+                    int ry = _listAreaRect.Top + i * _rowStep - _scrollOffset;
+                    if (ry + _rowH < _listAreaRect.Top - 2 || ry > _listAreaRect.Bottom + 2)
+                        continue;
+
+                    EntryItem item = _items[i];
+                    Rectangle rowRect = new Rectangle(_listAreaRect.Left, ry, rowW, _rowH);
+                    bool isHov = (i == _hoverRow);
+
+                    if (isHov) {
+                        using (GraphicsPath rp = RoundRect(rowRect, S(8)))
+                        using (SolidBrush rb = new SolidBrush(BgRowHover))
+                        using (Pen rpen = new Pen(Color.FromArgb(75, _accent), 1f)) {
+                            g.FillPath(rb, rp);
+                            g.DrawPath(rpen, rp);
+                        }
+                        // Sol aksent indikator çubuğu
+                        Rectangle barRect = new Rectangle(rowRect.X + S(3), rowRect.Y + S(8), S(3), rowRect.Height - S(16));
+                        using (GraphicsPath barP = RoundRect(barRect, S(2)))
+                        using (SolidBrush barB = new SolidBrush(_accent)) {
+                            g.FillPath(barB, barP);
+                        }
+                    }
+
+                    int icoSz = S(20);
+                    int ix = rowRect.X + S(11);
+                    int iy = rowRect.Y + (_rowH - icoSz) / 2;
+                    if (item.Icon != null) {
+                        g.DrawImage(item.Icon, ix, iy, icoSz, icoSz);
+                    }
+
+                    int metaW = item.IsFolder ? S(26) : S(54);
+                    Rectangle metaRect = new Rectangle(rowRect.Right - metaW - S(6), rowRect.Y + S(5), metaW, _rowH - S(10));
+
+                    if (item.IsFolder) {
+                        bool drillHov = isHov && _hoverRowDrill;
+                        using (GraphicsPath dp = RoundRect(metaRect, S(6)))
+                        using (SolidBrush db = new SolidBrush(drillHov ? _accent : Color.FromArgb(isHov ? 45 : 22, 148, 163, 192))) {
+                            g.FillPath(db, dp);
+                        }
+                        TextRenderer.DrawText(
+                            g, "\u203A", arrowFont, metaRect,
+                            drillHov ? Color.White : TextSecondary,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+                        );
+                    } else if (!string.IsNullOrEmpty(item.MetaText)) {
+                        TextRenderer.DrawText(
+                            g, item.MetaText, metaFont, metaRect,
+                            isHov ? TextSecondary : TextMuted,
+                            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+                        );
+                    }
+
+                    int nameLeft = ix + icoSz + S(10);
+                    int nameW = Math.Max(S(40), metaRect.Left - nameLeft - S(6));
+                    Rectangle nameRect = new Rectangle(nameLeft, rowRect.Y, nameW, _rowH);
+                    TextRenderer.DrawText(
+                        g, item.Name, item.IsFolder ? rowBold : rowFont, nameRect,
+                        isHov ? Color.White : (item.IsFolder ? Color.FromArgb(226, 232, 240) : TextPrimary),
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
+                    );
+                }
+            }
+
+            // İncə müasir tünd sürüşdürmə çubuğu (Custom Dark Pill Scrollbar)
+            if (_maxScroll > 0) {
+                int trackH = _listAreaRect.Height - S(4);
+                int totalH = trackH + _maxScroll;
+                int thumbH = Math.Max(S(24), (int)((float)trackH * trackH / totalH));
+                int thumbY = _listAreaRect.Top + S(2) + (int)((float)_scrollOffset / _maxScroll * (trackH - thumbH));
+                Rectangle thumbRect = new Rectangle(_listAreaRect.Right - S(5), thumbY, S(4), thumbH);
+                using (GraphicsPath tp = RoundRect(thumbRect, S(2)))
+                using (SolidBrush tb = new SolidBrush(Color.FromArgb(130, 148, 163, 192))) {
+                    g.FillPath(tb, tp);
+                }
+            }
+        }
+        g.Restore(st);
+
+        // 3. Alt Məlumat Sətri (Footer Hint)
+        if (footerH > 0) {
+            int fy = h - footerH;
+            using (Pen fsep = new Pen(Color.FromArgb(32, 148, 163, 192), 1f)) {
+                g.DrawLine(fsep, S(12), fy, w - S(12), fy);
+            }
+            using (Font ff = new Font("Segoe UI", 7.4f)) {
+                TextRenderer.DrawText(
+                    g, "Klik: Birba\u015Fa a\u00E7   \u00B7   \u203A : Qovlu\u011Fa bax   \u00B7   T\u0259k\u0259r: S\u00FCr\u00FC\u015Fd\u00FCr",
+                    ff, new Rectangle(S(10), fy, w - S(20), footerH), TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+                );
+            }
+        }
+
+        // Windows 10 üçün kənar çərçivə (Windows 11-də DWM özü anti-aliased çərçivə çəkir)
+        if (!_dwmRounded) {
+            using (Pen bp = new Pen(BorderDark, 1f)) {
+                g.DrawRectangle(bp, 0, 0, w - 1, h - 1);
+            }
+        }
+    }
+
+    private void HitTestAt(Point p, out int rowIdx, out bool onDrill, out bool onOpen, out bool onBack) {
+        rowIdx = -1;
+        onDrill = false;
+        onOpen = _openBtnRect.Contains(p);
+        onBack = !_backBtnRect.IsEmpty && _backBtnRect.Contains(p);
+        if (onOpen || onBack) return;
+
+        if (_listAreaRect.Contains(p) && _items.Count > 0) {
+            int rightMargin = (_maxScroll > 0) ? S(10) : S(2);
+            int rowW = _listAreaRect.Width - rightMargin;
+            int relY = p.Y - _listAreaRect.Top + _scrollOffset;
+            int idx = relY / _rowStep;
+            int inRowY = relY % _rowStep;
+            if (idx >= 0 && idx < _items.Count && inRowY <= _rowH && p.X <= _listAreaRect.Left + rowW) {
+                rowIdx = idx;
+                if (_items[idx].IsFolder) {
+                    int metaW = S(26);
+                    int drillLeft = _listAreaRect.Left + rowW - metaW - S(8);
+                    onDrill = (p.X >= drillLeft);
+                }
+            }
+        }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) {
+        base.OnMouseMove(e);
+        int r; bool drill, open, back;
+        HitTestAt(e.Location, out r, out drill, out open, out back);
+        if (r != _hoverRow || drill != _hoverRowDrill || open != _hoverOpenBtn || back != _hoverBackBtn) {
+            _hoverRow = r;
+            _hoverRowDrill = drill;
+            _hoverOpenBtn = open;
+            _hoverBackBtn = back;
+            Cursor = (r >= 0 || open || back) ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e) {
+        base.OnMouseLeave(e);
+        if (_hoverRow != -1 || _hoverOpenBtn || _hoverBackBtn) {
+            _hoverRow = -1;
+            _hoverRowDrill = false;
+            _hoverOpenBtn = false;
+            _hoverBackBtn = false;
+            Cursor = Cursors.Default;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e) {
+        base.OnMouseWheel(e);
+        if (_maxScroll <= 0) return;
+        int delta = (e.Delta > 0) ? -(_rowStep * 2) : (_rowStep * 2);
+        int next = Math.Max(0, Math.Min(_maxScroll, _scrollOffset + delta));
+        if (next != _scrollOffset) {
+            _scrollOffset = next;
+            Point clientPt = PointToClient(Cursor.Position);
+            int r; bool drill, open, back;
+            HitTestAt(clientPt, out r, out drill, out open, out back);
+            _hoverRow = r;
+            _hoverRowDrill = drill;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e) {
+        base.OnMouseClick(e);
+        if (e.Button != MouseButtons.Left) return;
+        int r; bool drill, open, back;
+        HitTestAt(e.Location, out r, out drill, out open, out back);
+        if (open) {
+            OpenExternal(_currentFolder);
+            return;
+        }
+        if (back && _navStack.Count > 0) {
+            string prev = _navStack.Pop();
+            LoadFolderContent(prev, this.Bounds, false);
+            return;
+        }
+        if (r >= 0 && r < _items.Count) {
+            EntryItem item = _items[r];
+            if (item.IsFolder && drill) {
+                _navStack.Push(_currentFolder);
+                LoadFolderContent(item.FullPath, this.Bounds, false);
+            } else {
+                OpenExternal(item.FullPath);
+            }
+        }
     }
 
     public void HidePopup() {
+        _fadeTimer.Stop();
         if (Native.IsWindowVisible(this.Handle)) {
             Native.ShowWindow(this.Handle, Native.SW_HIDE);
-            ClearRows();
+            ClearData();
+            _navStack.Clear();
             try { Native.SetProcessWorkingSetSize(Native.GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1)); } catch { }
         }
         _currentFolder = "";
