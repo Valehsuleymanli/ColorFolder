@@ -611,7 +611,6 @@ def _install_classic_cascading_menu(app_script_path: str) -> None:
 
     targets = [
         (REGISTRY_KEY_DIR, EXTENDED_SUBKEY_DIR, REGISTRY_CTX_DIR, "%1"),
-        (REGISTRY_KEY_BG, EXTENDED_SUBKEY_BG, REGISTRY_CTX_BG, "%V"),
     ]
 
     for anchor_key, ext_rel, ctx_base, arg_ph in targets:

@@ -308,9 +308,10 @@ public static class FolderHelper {
     }
 
     private static void NotifyFolder(string folder) {
-        // Yalnız 1 tək SHCNE_UPDATEITEM bildirişi göndər — çoxlu bildiriş (SHCNE_ATTRIBUTES/UPDATEDIR)
-        // Explorer-də qovluğun 1 saniyə sarıya düşüb sonra rəngə keçməsinə səbəb olur!
         SHChangeNotify(0x00002000, 0x1005, folder, IntPtr.Zero); // SHCNE_UPDATEITEM | SHCNF_PATHW | SHCNF_FLUSH
+        string parent = Path.GetDirectoryName(folder);
+        if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+            SHChangeNotify(0x00001000, 0x3005, parent, IntPtr.Zero); // SHCNE_UPDATEDIR | SHCNF_FLUSHNOWAIT
     }
 
     public static void ApplyInstantColor(List<string> folders, string hexCode, string srcIconPath) {
@@ -326,28 +327,35 @@ public static class FolderHelper {
                 if (!Directory.Exists(folder) || IsDriveRoot(folder)) continue;
 
                 string iniPath = Path.Combine(folder, "desktop.ini");
+                EnsureUnicodeIni(iniPath);
 
-                // 1. Əvvəlcə yeni ikonu yaz (köhnəsini HƏLƏ silmə ki, Explorer sarı qovluğa düşməsin!)
+                // 1. Əvvəlcə yeni ikonu yaz (köhnəsini HƏLƏ silmə!)
                 string icoName = ".qovluq_rengi_" + cleanHex + "_win11_none_" + nonce + ".ico";
                 string destIco = Path.Combine(folder, icoName);
                 File.Copy(srcIconPath, destIco, true);
                 SetFileAttributesW(destIco, ATTR_HIDDEN | ATTR_SYSTEM);
 
-                // 2. desktop.ini-ni UTF-16 LE BOM ilə birbaşa atomik şəkildə yenilə (SHGetSetFolderCustomSettings-in
-                //    daxili bildiriş fırtınasını və 1 saniyəlik sarı qovluq titrəməsini əngəlləyir!)
-                FallbackWriteDesktopIni(iniPath, destIco);
-                SetFileAttributesW(iniPath, ATTR_HIDDEN | ATTR_SYSTEM);
+                // 2. Rəsmi SHGetSetFolderCustomSettings API-si ilə yenilə (Windows 11 ikon keşini yalnız bu qovluq üçün yeniləyir!)
+                SHFOLDERCUSTOMSETTINGS fcs = new SHFOLDERCUSTOMSETTINGS();
+                fcs.dwSize = (uint)Marshal.SizeOf(typeof(SHFOLDERCUSTOMSETTINGS));
+                fcs.dwMask = 0x00000010; // FCSM_ICONFILE
+                fcs.pszIconFile = destIco;
+                fcs.cchIconFile = 0;
+                fcs.iIconIndex = 0;
+                int hr = SHGetSetFolderCustomSettings(ref fcs, folder, 0x00000002); // FCS_FORCEWRITE
+                if (hr != 0) FallbackWriteDesktopIni(iniPath, destIco);
 
-                // 3. Yalnız qovluqda READONLY yoxdursa əlavə et (artıq varsa yenidən atribut dəyişmə!)
+                // 3. Atributları bərkit
+                if (File.Exists(iniPath))
+                    SetFileAttributesW(iniPath, ATTR_HIDDEN | ATTR_SYSTEM);
                 uint dirAttr = GetFileAttributesW(folder);
-                if (dirAttr != INVALID_ATTR && (dirAttr & ATTR_READONLY) == 0) {
+                if (dirAttr != INVALID_ATTR && (dirAttr & ATTR_READONLY) == 0)
                     SetFileAttributesW(folder, dirAttr | ATTR_READONLY);
-                }
 
-                // 4. Köhnə .ico fayllarını təmizlə
+                // 4. Köhnə .ico fayllarını sonda təmizlə
                 ClearOldIcons(folder, icoName);
 
-                // 5. Explorer-ə yalnız bu qovluq üçün tək, təmiz yenilənmə siqnalı göndər
+                // 5. Yalnız bu qovluq üçün yenilənmə siqnalı göndər (ekran ağarmır!)
                 NotifyFolder(folder);
             } catch { }
         }
@@ -787,7 +795,7 @@ APPX_MANIFEST_XML = f"""<?xml version="1.0" encoding="utf-8"?>
 
   <Identity Name="{PACKAGE_NAME}"
             Publisher="CN=QovluqRengi"
-            Version="2.5.0.0"
+            Version="2.5.1.0"
             ProcessorArchitecture="x64" />
 
   <Properties>
@@ -831,9 +839,6 @@ APPX_MANIFEST_XML = f"""<?xml version="1.0" encoding="utf-8"?>
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="Directory">
               <desktop5:Verb Id="0000QovluqRengiDir" Clsid="{COM_CLSID}" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type="Directory\\Background">
-              <desktop5:Verb Id="0000QovluqRengiBg" Clsid="{COM_CLSID}" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>

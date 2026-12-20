@@ -37,6 +37,7 @@ PRESET_COLORS: List[Tuple[str, str]] = [
 STYLES: Dict[str, str] = {
     "win11": "Windows 11 (3D Qradient)",
     "glossy": "Parlaq Kristal",
+    "glass": "Şəffaf Şüşə",
     "xp": "Retro (Windows XP)",
     "flat": "Minimal Mat",
 }
@@ -528,6 +529,100 @@ def _render_base_folder(clean_hex: str, style: str, work_size: int) -> Image.Ima
     base_rgb = hex_to_rgb(clean_hex)
     if style == "xp":
         canvas = _render_xp_base(base_rgb, work_size)
+    elif style == "glass":
+        s = work_size / 512.0
+        back_mask = _build_back_folder_mask(work_size)
+        front_mask = _build_front_flap_mask(work_size)
+
+        # Zərif şüşə kölgəsi
+        canvas = Image.new("RGBA", (work_size, work_size), (0, 0, 0, 0))
+        sh = Image.new("RGBA", (work_size, work_size), (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle(
+            [int(46 * s), int(196 * s), int(466 * s), int(456 * s)],
+            radius=int(38 * s),
+            fill=(10, 18, 36, 55),
+        )
+        canvas.alpha_composite(sh.filter(ImageFilter.GaussianBlur(radius=max(1.0, 14 * s))))
+
+        # Arxa şüşə qatı (yarım-şəffaf tonlu)
+        b_top = adjust_color(base_rgb, lightness_delta=-0.04, saturation_scale=1.12)
+        b_bot = adjust_color(base_rgb, lightness_delta=-0.18, saturation_scale=1.08)
+        b_grad = _make_gradient(work_size, b_top, b_bot, diagonal=True)
+        b_alpha = back_mask.point(lambda a: int(a * 0.42))
+        b_layer = Image.new("RGBA", (work_size, work_size), (0, 0, 0, 0))
+        b_layer.paste(b_grad, (0, 0), b_alpha)
+        b_edge = Image.new("RGBA", (work_size, work_size), (0, 0, 0, 0))
+        ImageDraw.Draw(b_edge).rounded_rectangle(
+            [int(36 * s), int(124 * s), int(476 * s), int(430 * s)],
+            radius=int(34 * s),
+            outline=(255, 255, 255, 115),
+            width=max(1, int(5 * s)),
+        )
+        b_edge_clip = Image.new("RGBA", (work_size, work_size), (0, 0, 0, 0))
+        b_edge_clip.paste(b_edge, (0, 0), back_mask)
+        b_layer.alpha_composite(b_edge_clip)
+        canvas.alpha_composite(b_layer)
+
+        # İçəridə şəffaf buzlu vərəq effekti
+        frosted_sheet = Image.new("RGBA", (work_size, work_size), (0, 0, 0, 0))
+        ImageDraw.Draw(frosted_sheet).rounded_rectangle(
+            [int(68 * s), int(140 * s), int(444 * s), int(222 * s)],
+            radius=int(16 * s),
+            fill=(255, 255, 255, 82),
+            outline=(255, 255, 255, 130),
+            width=max(1, int(3 * s)),
+        )
+        canvas.alpha_composite(frosted_sheet)
+
+        # Ön şəffaf şüşə qapağı (arxa fon aydın görünür!)
+        f_top = adjust_color(base_rgb, lightness_delta=0.22, saturation_scale=1.18)
+        f_bot = adjust_color(base_rgb, lightness_delta=-0.04, saturation_scale=1.12)
+        f_grad = _make_gradient(work_size, f_top, f_bot, diagonal=True)
+        f_alpha = front_mask.point(lambda a: int(a * 0.50))
+        f_layer = Image.new("RGBA", (work_size, work_size), (0, 0, 0, 0))
+        f_layer.paste(f_grad, (0, 0), f_alpha)
+
+        # Şüşə parıltısı, diaqonal əks və parlaq çərçivə
+        decor = Image.new("RGBA", (work_size, work_size), (0, 0, 0, 0))
+        dd = ImageDraw.Draw(decor)
+        dd.polygon(
+            [
+                (int(32 * s), int(166 * s)),
+                (int(275 * s), int(166 * s)),
+                (int(145 * s), int(444 * s)),
+                (int(32 * s), int(444 * s)),
+            ],
+            fill=(255, 255, 255, 58),
+        )
+        dd.polygon(
+            [
+                (int(315 * s), int(166 * s)),
+                (int(365 * s), int(166 * s)),
+                (int(235 * s), int(444 * s)),
+                (int(185 * s), int(444 * s)),
+            ],
+            fill=(255, 255, 255, 32),
+        )
+        dd.rounded_rectangle(
+            [int(34 * s), int(168 * s), int(478 * s), int(442 * s)],
+            radius=int(35 * s),
+            outline=(255, 255, 255, 185),
+            width=max(2, int(7 * s)),
+        )
+        dd.line(
+            [(int(64 * s), int(172 * s)), (int(448 * s), int(172 * s))],
+            fill=(255, 255, 255, 230),
+            width=max(2, int(6 * s)),
+        )
+        dd.line(
+            [(int(64 * s), int(438 * s)), (int(448 * s), int(438 * s))],
+            fill=adjust_color(base_rgb, lightness_delta=0.10) + (175,),
+            width=max(2, int(5 * s)),
+        )
+        decor_clipped = Image.new("RGBA", (work_size, work_size), (0, 0, 0, 0))
+        decor_clipped.paste(decor, (0, 0), front_mask)
+        f_layer.alpha_composite(decor_clipped)
+        canvas.alpha_composite(f_layer)
     else:
         s = work_size / 512.0
         back_mask = _build_back_folder_mask(work_size)

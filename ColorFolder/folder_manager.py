@@ -67,7 +67,7 @@ SHCNF_FLUSH = 0x1000
 SHCNF_FLUSHNOWAIT = 0x3000
 
 ICON_PREFIX = ".qovluq_rengi_"
-CLASSIC_MENU_VERSION = "2.5"
+CLASSIC_MENU_VERSION = "2.6"
 REGISTRY_KEY_DIR = r"Software\Classes\Directory\shell\QovluqRengi"
 REGISTRY_KEY_BG = r"Software\Classes\Directory\Background\shell\QovluqRengi"
 EXTENDED_SUBKEY_DIR = r"Directory\ContextMenus\QovluqRengi"
@@ -709,7 +709,6 @@ def _install_classic_cascading_menu(app_script_path: str) -> None:
 
     targets = [
         (REGISTRY_KEY_DIR, EXTENDED_SUBKEY_DIR, REGISTRY_CTX_DIR, "%1"),
-        (REGISTRY_KEY_BG, EXTENDED_SUBKEY_BG, REGISTRY_CTX_BG, "%V"),
     ]
 
     for anchor_key, ext_rel, ctx_base, arg_ph in targets:

@@ -90,12 +90,14 @@ SUCCESS_GRAD_H = ("#34D399", "#2DD4BF")
 STYLE_NAMES = {
     "win11": "Windows 11",
     "glossy": "Kristal",
+    "glass": "Şəffaf",
     "xp": "Retro XP",
     "flat": "Minimal",
 }
 STYLE_SUBS = {
     "win11": "3D qradient",
     "glossy": "Parlaq şüşə",
+    "glass": "Buzlu şəffaf",
     "xp": "Windows XP",
     "flat": "Mat və düz",
 }
@@ -666,7 +668,7 @@ class Tile(tk.Canvas):
 
     def __init__(
         self, master, w: int, h: int, *, parent_bg: str, command,
-        title: str = "", subtitle: str = "", radius: int = 12, on_hover=None
+        title: str = "", subtitle: str = "", radius: int = 12, on_hover=None, vertical: bool = False
     ):
         self._bw, self._bh = px(w), px(h)
         super().__init__(
@@ -678,6 +680,7 @@ class Tile(tk.Canvas):
         self._on_hover_cb = on_hover
         self._has_title = bool(title)
         self._has_sub = bool(subtitle)
+        self._vertical = vertical
         self._sel = False
         self._hov = False
         self._bg_id = self.create_image(0, 0, anchor="nw")
@@ -686,9 +689,10 @@ class Tile(tk.Canvas):
         self._sub_id = None
         if title:
             self._title_id = self.create_text(
-                0, 0, text=title, anchor="w", fill=TEXT, font=("Segoe UI Semibold", 10)
+                0, 0, text=title, anchor="center" if vertical else "w",
+                fill=TEXT, font=("Segoe UI Semibold", 9 if vertical else 10),
             )
-            if subtitle:
+            if subtitle and not vertical:
                 self._sub_id = self.create_text(
                     0, 0, text=subtitle, anchor="w", fill=TEXT_MUTED, font=("Segoe UI", 8)
                 )
@@ -700,7 +704,11 @@ class Tile(tk.Canvas):
         self._draw()
 
     def _layout_items(self) -> None:
-        if self._has_title:
+        if self._has_title and self._vertical:
+            self.coords(self._icon_id, self._bw / 2, self._bh * 0.38)
+            if self._title_id:
+                self.coords(self._title_id, self._bw / 2, self._bh * 0.78)
+        elif self._has_title:
             self.coords(self._icon_id, self._bh / 2 + px(2), self._bh / 2)
             tx = self._bh + px(2)
             dy = px(8) if self._has_sub else 0
@@ -1423,22 +1431,20 @@ class ColorFolderApp:
             lbl.bind("<Leave>", lambda _e, h=key, n=name: self._swatch_hover(h, n, False))
             self._swatches[key] = lbl
 
-        # Üslub (4 üslub — 2x2 bərabər sütunlu adaptiv plitə)
+        # Üslub (5 üslub — 1 sətirdə 5 bərabər adaptiv plitə: Win11, Kristal, Şəffaf, Retro XP, Minimal)
         self._caption_row(self._design_body, "ÜSLUB")
         srow = tk.Frame(self._design_body, bg=BG_CARD)
         srow.pack(fill="x", pady=(px(4), gap))
-        srow.columnconfigure(0, weight=1, uniform="style_col")
-        srow.columnconfigure(1, weight=1, uniform="style_col")
-        tile_h = 46 if self._compact else 52
-        for idx, k in enumerate(STYLES):
-            r, c = divmod(idx, 2)
-            pad_r = px(8) if c == 0 else 0
-            pad_b = px(6) if r == 0 else 0
+        tile_h = 68 if self._compact else 74
+        style_keys = list(STYLES.keys())
+        for idx, k in enumerate(style_keys):
+            srow.columnconfigure(idx, weight=1, uniform="style_col")
+            pad_r = px(6) if idx < len(style_keys) - 1 else 0
             t = Tile(
-                srow, 160, tile_h, parent_bg=BG_CARD, command=lambda k=k: self._select_style(k),
-                title=STYLE_NAMES[k], subtitle=STYLE_SUBS[k],
+                srow, 96, tile_h, parent_bg=BG_CARD, command=lambda k=k: self._select_style(k),
+                title=STYLE_NAMES[k], vertical=True,
             )
-            t.grid(row=r, column=c, sticky="ew", padx=(0, pad_r), pady=(0, pad_b))
+            t.grid(row=0, column=idx, sticky="ew", padx=(0, pad_r))
             self._style_tiles[k] = t
 
         # Nişan (10 bərabər sütunlu adaptiv plitə)
