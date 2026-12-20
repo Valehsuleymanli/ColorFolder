@@ -12,6 +12,7 @@ from ctypes import wintypes
 import math
 import os
 import sys
+import threading
 import traceback
 import tkinter as tk
 import tkinter.font as tkfont
@@ -132,10 +133,27 @@ def _rgba(hex_color: str, a: int = 255) -> Tuple[int, int, int, int]:
 #  Ultra-sürətli 9-dilimli (9-slice) yuvarlaq forma mühərriki
 # ------------------------------------------------------------------ #
 _IMG_CACHE: Dict[tuple, Image.Image] = {}
+_TK_ROUNDED_CACHE: Dict[tuple, ImageTk.PhotoImage] = {}
 _CORNER_CACHE: Dict[tuple, Tuple[Image.Image, Image.Image, Image.Image, Image.Image]] = {}
 _GLOW_ALPHA_CACHE: Dict[int, Image.Image] = {}
 _HERO_FESTIVE_CACHE: Dict[Tuple[int, int, bool], Image.Image] = {}
 _CIRCLE_CACHE: Dict[tuple, Image.Image] = {}
+
+
+def rounded_photo(w, h, r, fill=None, outline=None, ow=1, gradient=None) -> ImageTk.PhotoImage:
+    w, h = max(4, int(w)), max(4, int(h))
+    r = max(0, min(int(r), w // 2, h // 2))
+    ow = max(0, int(ow)) if outline else 0
+    key = (w, h, r, fill, outline, ow, gradient)
+    cached = _TK_ROUNDED_CACHE.get(key)
+    if cached is not None:
+        return cached
+    photo = ImageTk.PhotoImage(rounded_image(w, h, r, fill, outline, ow, gradient))
+    if w * h <= 220_000:
+        if len(_TK_ROUNDED_CACHE) > 260:
+            _TK_ROUNDED_CACHE.clear()
+        _TK_ROUNDED_CACHE[key] = photo
+    return photo
 
 
 def _get_9slice_corners(
@@ -570,13 +588,12 @@ class RoundButton(tk.Canvas):
     def _redraw(self) -> None:
         w, h = max(4, self._bw), max(4, self._bh)
         hov = self._hover
-        img = rounded_image(
+        self._photo = rounded_photo(
             w, h, min(self._r, h // 2),
             fill=self._hover_bg if hov else self._bg,
             outline=None if (self._hgrad if hov else self._grad) else self._outline,
             gradient=self._hgrad if hov else self._grad,
         )
-        self._photo = ImageTk.PhotoImage(img)
         self.itemconfigure(self._img_id, image=self._photo)
         self.coords(self._txt_id, w / 2, h / 2 + (1 if self._pressed else 0))
         self.itemconfigure(self._txt_id, fill=self._hover_fg if hov else self._fg)
@@ -621,6 +638,7 @@ class Card(tk.Canvas):
         self.inner = tk.Frame(self, bg=fill)
         self._win = self.create_window(self._pad, self._pad, anchor="nw", window=self.inner)
         self._size = (0, 0)
+        self._bg_job = None
         self.bind("<Configure>", self._on_configure)
 
     def _on_configure(self, e) -> None:
@@ -633,9 +651,18 @@ class Card(tk.Canvas):
             height=max(1, e.height - 2 * self._pad),
         )
         if e.width >= 8 and e.height >= 8:
-            self._photo = ImageTk.PhotoImage(
-                rounded_image(e.width, e.height, self._r, self._fill, self._border, 1)
-            )
+            if self._bg_job:
+                try:
+                    self.after_cancel(self._bg_job)
+                except Exception:
+                    pass
+            self._bg_job = self.after(14, self._redraw_bg)
+
+    def _redraw_bg(self) -> None:
+        self._bg_job = None
+        w, h = self._size
+        if w >= 8 and h >= 8:
+            self._photo = rounded_photo(w, h, self._r, self._fill, self._border, 1)
             self.itemconfigure(self._bg_id, image=self._photo)
 
 
@@ -691,7 +718,12 @@ class Tile(tk.Canvas):
         if (e.width, e.height) != (self._bw, self._bh) and e.width > 4 and e.height > 4:
             self._bw, self._bh = e.width, e.height
             self._layout_items()
-            self._draw()
+            if getattr(self, "_cfg_job", None):
+                try:
+                    self.after_cancel(self._cfg_job)
+                except Exception:
+                    pass
+            self._cfg_job = self.after(14, self._draw)
 
     def set_icon(self, pil_img: Image.Image) -> None:
         self._icon = ImageTk.PhotoImage(pil_img)
@@ -703,13 +735,14 @@ class Tile(tk.Canvas):
             self._draw()
 
     def _draw(self) -> None:
+        self._cfg_job = None
         if self._sel:
             fill, out, ow = SEL_BG, ACCENT, px(2)
         elif self._hov:
             fill, out, ow = HOVER_BG, BORDER, 1
         else:
             fill, out, ow = BG_ELEV, BORDER_SOFT, 1
-        self._photo = ImageTk.PhotoImage(rounded_image(self._bw, self._bh, self._r, fill, out, ow))
+        self._photo = rounded_photo(self._bw, self._bh, self._r, fill, out, ow)
         self.itemconfigure(self._bg_id, image=self._photo)
         if self._title_id:
             self.itemconfigure(self._title_id, fill=TEXT if self._sel else "#CBD5E1")
@@ -886,6 +919,10 @@ class ColorFolderNewYearApp:
         self._hover_swatch: Optional[str] = None
         self._hero_job = None
         self._tile_job = None
+        self._fit_job = None
+        self._last_hero_sig: Optional[tuple] = None
+        self._busy = False
+        self._closed = False
         self._hero_h = px(150 if self._compact else 184)
         self._hdr_size = (0, 0)
         self._updating_hex_var = False
@@ -928,26 +965,36 @@ class ColorFolderNewYearApp:
         root.after(120, self._deferred_startup_sync)
 
     def _deferred_startup_sync(self) -> None:
-        try:
-            sync_context_menu_if_installed(os.path.abspath(__file__))
-            if any(item.get("style") == "newyear" for item in load_history()):
-                ensure_newyear_watcher_running(register_autostart=True)
-            self._refresh_ctx_btn()
-            self._refresh_snow_btn()
-        except Exception:
-            pass
+        script_path = os.path.abspath(__file__)
+
+        def _worker() -> None:
+            try:
+                sync_context_menu_if_installed(script_path)
+                if any(item.get("style") == "newyear" for item in load_history()):
+                    ensure_newyear_watcher_running(register_autostart=True)
+            except Exception:
+                return
+            if not self._closed:
+                try:
+                    self.root.after(0, self._refresh_ctx_btn)
+                    self.root.after(0, self._refresh_snow_btn)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_close(self) -> None:
-        if self._hero_job:
-            try:
-                self.hero.after_cancel(self._hero_job)
-            except Exception:
-                pass
-        if self._tile_job:
-            try:
-                self.root.after_cancel(self._tile_job)
-            except Exception:
-                pass
+        self._closed = True
+        for widget, job in (
+            (self.hero, self._hero_job),
+            (self.root, self._tile_job),
+            (self.root, self._fit_job),
+        ):
+            if job:
+                try:
+                    widget.after_cancel(job)
+                except Exception:
+                    pass
         self.toast.destroy()
         if hasattr(self, "_drop_target"):
             self._drop_target.uninstall()
@@ -1409,9 +1456,17 @@ class ColorFolderNewYearApp:
         self._design_body.bind("<Configure>", self._on_right_configure)
 
     def _on_right_configure(self, _e=None) -> None:
-        self._fit_hero_height()
+        if self._fit_job:
+            try:
+                self.root.after_cancel(self._fit_job)
+            except Exception:
+                pass
+        self._fit_job = self.root.after(18, self._fit_hero_height)
 
     def _fit_hero_height(self) -> None:
+        self._fit_job = None
+        if self._closed:
+            return
         avail = self._right_inner.winfo_height()
         if avail < 200:
             return
@@ -1433,14 +1488,20 @@ class ColorFolderNewYearApp:
     def _schedule_hero(self) -> None:
         if self._hero_job:
             self.hero.after_cancel(self._hero_job)
-        self._hero_job = self.hero.after(10, self._render_hero)
+        self._hero_job = self.hero.after(12, self._render_hero)
 
     def _render_hero(self) -> None:
         self._hero_job = None
+        if self._closed:
+            return
         w = self.hero.winfo_width()
         h = self.hero.winfo_height()
         if w < 50 or h < 50:
             return
+        sig = (w, h, self.selected_hex, self.selected_style, self.selected_badge)
+        if sig == self._last_hero_sig:
+            return
+        self._last_hero_sig = sig
         fs = max(px(58), h - px(18 if h < px(120) else 26))
         fx = px(20)
         base = rounded_image(w, h, px(16), BG_INPUT, BORDER_SOFT, 1).copy()
@@ -1553,10 +1614,13 @@ class ColorFolderNewYearApp:
                 hx = shown[idx]
                 is_sel = hx.upper() == self.selected_hex.upper()
                 key = f"cust_{hx}_{is_sel}"
-                self._refs[key] = ImageTk.PhotoImage(
-                    circle_image(px(20), hx, symbol="check" if is_sel else None)
-                )
-                lbl.configure(image=self._refs[key])
+                photo = self._swatch_imgs.get(key)
+                if photo is None:
+                    photo = ImageTk.PhotoImage(
+                        circle_image(px(20), hx, symbol="check" if is_sel else None)
+                    )
+                    self._swatch_imgs[key] = photo
+                lbl.configure(image=photo)
                 lbl.bind("<Button-1>", lambda _e, c=hx: self._set_active_color(c))
                 lbl.pack(side="left", padx=px(2))
             else:
@@ -1687,11 +1751,16 @@ class ColorFolderNewYearApp:
 
     def _mini_icon(self, hx: str, style: str, badge: str) -> ImageTk.PhotoImage:
         key = f"{hx}_{style}_{badge}"
-        if key not in self._tree_icons:
-            self._tree_icons[key] = ImageTk.PhotoImage(
-                render_folder_image(hx, style=style, badge=badge, output_size=px(24))
-            )
-        return self._tree_icons[key]
+        cached = self._tree_icons.get(key)
+        if cached is not None:
+            return cached
+        if len(self._tree_icons) > 128:
+            self._tree_icons.clear()
+        photo = ImageTk.PhotoImage(
+            render_folder_image(hx, style=style, badge=badge, output_size=px(24))
+        )
+        self._tree_icons[key] = photo
+        return photo
 
     def _row_visuals(self, path: str) -> Tuple[ImageTk.PhotoImage, str]:
         info = detect_folder_color(path)
@@ -1841,6 +1910,9 @@ class ColorFolderNewYearApp:
         return []
 
     def _on_apply_color(self) -> None:
+        if self._busy:
+            self._set_status("Əməliyyat davam edir, bir saniyə gözləyin…", "info")
+            return
         typed = self.hex_var.get().strip()
         if typed:
             if not typed.startswith("#"):
@@ -1860,81 +1932,111 @@ class ColorFolderNewYearApp:
         if not targets:
             return
 
-        applied: List[str] = []
-        errors: List[str] = []
+        sel_hex = self.selected_hex
+        sel_style = self.selected_style
+        sel_badge = self.selected_badge
+        sel_name = self.selected_color_name
+
+        self._busy = True
         self.root.configure(cursor="watch")
-        self.root.update_idletasks()
-        try:
-            build_folder_ico_bytes(self.selected_hex, self.selected_style, self.selected_badge)
-            for folder in targets:
-                try:
-                    apply_folder_color(
-                        folder,
-                        self.selected_hex,
-                        self.selected_style,
-                        self.selected_badge,
-                        notify=False,
-                        save_history=False,
-                        start_watcher=False,
-                    )
-                    applied.append(folder)
-                except Exception as exc:
-                    errors.append(f"• {folder}: {exc}")
+        self._set_status(f"{len(targets)} qovluğa Yeni İl üslubu tətbiq edilir…", "neutral")
 
-            if applied:
-                record_history_batch(
-                    [(p, self.selected_hex, self.selected_style, self.selected_badge) for p in applied]
-                )
-                if self.selected_style == "newyear":
-                    ensure_newyear_watcher_running(register_autostart=True)
-                    self._refresh_snow_btn()
-                batch_notify_explorer(applied)
-        finally:
+        def _worker() -> None:
+            applied: List[str] = []
+            errors: List[str] = []
+            try:
+                build_folder_ico_bytes(sel_hex, sel_style, sel_badge)
+                for folder in targets:
+                    try:
+                        apply_folder_color(
+                            folder,
+                            sel_hex,
+                            sel_style,
+                            sel_badge,
+                            notify=False,
+                            save_history=False,
+                            start_watcher=False,
+                        )
+                        applied.append(folder)
+                    except Exception as exc:
+                        errors.append(f"• {folder}: {exc}")
+
+                if applied:
+                    record_history_batch([(p, sel_hex, sel_style, sel_badge) for p in applied])
+                    if sel_style == "newyear":
+                        ensure_newyear_watcher_running(register_autostart=True)
+                    batch_notify_explorer(applied)
+            finally:
+                if not self._closed:
+                    self.root.after(0, lambda: _finish(applied, errors))
+
+        def _finish(applied: List[str], errors: List[str]) -> None:
+            self._busy = False
+            if self._closed:
+                return
             self.root.configure(cursor="")
-
-        self._update_tree_rows_inplace(applied)
-        if errors:
-            messagebox.showwarning(
-                "Bəzi qovluqlarda xəta",
-                f"{len(applied)} qovluq rəngləndi, xətalar:\n\n" + "\n".join(errors[:6]),
-            )
-            self._set_status(f"{len(applied)} qovluq rəngləndi, {len(errors)} xəta.", "error")
-        else:
-            if self.selected_style == "newyear":
-                self._set_status(
-                    f"{len(applied)} qovluğa Yeni İl Corabı tətbiq edildi — qovluğu açdıqda pəncərə qarlı açılacaq!",
-                    "success",
+            if applied and sel_style == "newyear":
+                self._refresh_snow_btn()
+            self._update_tree_rows_inplace(applied)
+            if errors:
+                messagebox.showwarning(
+                    "Bəzi qovluqlarda xəta",
+                    f"{len(applied)} qovluq rəngləndi, xətalar:\n\n" + "\n".join(errors[:6]),
                 )
+                self._set_status(f"{len(applied)} qovluq rəngləndi, {len(errors)} xəta.", "error")
             else:
-                self._set_status(f"{len(applied)} qovluğa «{self.selected_color_name}» rəngi tətbiq edildi!", "success")
+                if sel_style == "newyear":
+                    self._set_status(
+                        f"{len(applied)} qovluğa Yeni İl Corabı tətbiq edildi — qovluğu açdıqda pəncərə qarlı açılacaq!",
+                        "success",
+                    )
+                else:
+                    self._set_status(f"{len(applied)} qovluğa «{sel_name}» rəngi tətbiq edildi!", "success")
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_reset_color(self) -> None:
+        if self._busy:
+            self._set_status("Əməliyyat davam edir, bir saniyə gözləyin…", "info")
+            return
         targets = self._get_targets()
         if not targets:
             return
-        reset_ok: List[str] = []
-        errors: List[str] = []
-        self.root.configure(cursor="watch")
-        self.root.update_idletasks()
-        try:
-            for folder in targets:
-                try:
-                    reset_folder_color(folder, notify=False, update_history=False)
-                    reset_ok.append(folder)
-                except Exception as exc:
-                    errors.append(f"• {folder}: {exc}")
-            if reset_ok:
-                remove_from_history_batch(reset_ok)
-                batch_notify_explorer(reset_ok)
-        finally:
-            self.root.configure(cursor="")
 
-        self._update_tree_rows_inplace(reset_ok)
-        if errors:
-            messagebox.showwarning("Xəta", "Bəzi qovluqlar sıfırlanmadı:\n\n" + "\n".join(errors[:6]))
-            self._set_status(f"{len(reset_ok)} qovluq sıfırlandı, {len(errors)} xəta.", "error")
-        else:
-            self._set_status(f"{len(reset_ok)} qovluq standart görünüşə qaytarıldı.", "success")
+        self._busy = True
+        self.root.configure(cursor="watch")
+        self._set_status(f"{len(targets)} qovluq sıfırlanır…", "neutral")
+
+        def _worker() -> None:
+            reset_ok: List[str] = []
+            errors: List[str] = []
+            try:
+                for folder in targets:
+                    try:
+                        reset_folder_color(folder, notify=False, update_history=False)
+                        reset_ok.append(folder)
+                    except Exception as exc:
+                        errors.append(f"• {folder}: {exc}")
+                if reset_ok:
+                    remove_from_history_batch(reset_ok)
+                    batch_notify_explorer(reset_ok)
+            finally:
+                if not self._closed:
+                    self.root.after(0, lambda: _finish(reset_ok, errors))
+
+        def _finish(reset_ok: List[str], errors: List[str]) -> None:
+            self._busy = False
+            if self._closed:
+                return
+            self.root.configure(cursor="")
+            self._update_tree_rows_inplace(reset_ok)
+            if errors:
+                messagebox.showwarning("Xəta", "Bəzi qovluqlar sıfırlanmadı:\n\n" + "\n".join(errors[:6]))
+                self._set_status(f"{len(reset_ok)} qovluq sıfırlandı, {len(errors)} xəta.", "error")
+            else:
+                self._set_status(f"{len(reset_ok)} qovluq standart görünüşə qaytarıldı.", "success")
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_refresh_cache(self) -> None:
         refresh_icon_cache()
@@ -1956,19 +2058,39 @@ class ColorFolderNewYearApp:
             self.snow_btn.set_text("❄  Qarlı Pəncərəni Aktiv Et")
 
     def _toggle_snow_watcher(self) -> None:
-        if is_newyear_watcher_running():
-            stop_newyear_watcher(remove_autostart=True)
-            self._set_status("Qarlı Explorer pəncərə effekti dayandırıldı.", "info")
-        else:
-            ok, msg = ensure_newyear_watcher_running(register_autostart=True)
-            if ok:
+        if self._busy:
+            self._set_status("Əməliyyat davam edir, bir saniyə gözləyin…", "info")
+            return
+        self._busy = True
+        self.root.configure(cursor="watch")
+        was_running = is_newyear_watcher_running()
+
+        def _worker() -> None:
+            ok, msg = True, ""
+            if was_running:
+                stop_newyear_watcher(remove_autostart=True)
+            else:
+                ok, msg = ensure_newyear_watcher_running(register_autostart=True)
+            if not self._closed:
+                self.root.after(0, lambda: _finish(ok, msg))
+
+        def _finish(ok: bool, msg: str) -> None:
+            self._busy = False
+            if self._closed:
+                return
+            self.root.configure(cursor="")
+            if was_running:
+                self._set_status("Qarlı Explorer pəncərə effekti dayandırıldı.", "info")
+            elif ok:
                 self._set_status(
                     "Qarlı Pəncərə aktivdir! İstənilən Yeni İl Corabı qovluğunu Explorer-də açın.",
                     "success",
                 )
             else:
                 self._set_status(f"Qarlı pəncərə xidməti işə düşmədi: {msg}", "error")
-        self._refresh_snow_btn()
+            self._refresh_snow_btn()
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _refresh_ctx_btn(self) -> None:
         if is_context_menu_installed():
@@ -1984,23 +2106,49 @@ class ColorFolderNewYearApp:
             self.ctx_btn.set_text("+  Sağ Klik Menyusuna Əlavə Et")
 
     def _toggle_ctx(self) -> None:
+        if self._busy:
+            self._set_status("Əməliyyat davam edir, bir saniyə gözləyin…", "info")
+            return
+        self._busy = True
         self.root.configure(cursor="watch")
-        self.root.update_idletasks()
-        try:
-            if is_context_menu_installed():
-                uninstall_context_menu()
+        was_installed = is_context_menu_installed()
+        script_path = os.path.abspath(__file__)
+        self._set_status(
+            "Sağ klik menyusu silinir…" if was_installed else "Sağ klik menyusu quraşdırılır…",
+            "neutral",
+        )
+
+        def _worker() -> None:
+            err: Optional[Exception] = None
+            try:
+                if was_installed:
+                    uninstall_context_menu()
+                else:
+                    install_context_menu(script_path)
+            except Exception as exc:
+                err = exc
+            finally:
+                if not self._closed:
+                    self.root.after(0, lambda: _finish(err))
+
+        def _finish(err: Optional[Exception]) -> None:
+            self._busy = False
+            if self._closed:
+                return
+            self.root.configure(cursor="")
+            if err is not None:
+                messagebox.showerror("Sağ klik xətası", f"Sağ klik menyusu yenilənə bilmədi:\n{err}")
+                return
+            if was_installed:
                 self._set_status("Yeni İl sağ klik menyusundan silindi.", "info")
             else:
-                install_context_menu(os.path.abspath(__file__))
                 self._set_status(
                     "Hazırdır! Qovluğa sağ klikləyib «Qovluq Rəngini Dəyiş (Yeni İl)» seçin.",
                     "success",
                 )
             self._refresh_ctx_btn()
-        except Exception as exc:
-            messagebox.showerror("Sağ klik xətası", f"Sağ klik menyusu yenilənə bilmədi:\n{exc}")
-        finally:
-            self.root.configure(cursor="")
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _set_status(self, message: str, kind: str = "neutral") -> None:
         colors = {"success": "#10B981", "error": "#F43F5E", "info": ACCENT, "neutral": TEXT_MUTED}
