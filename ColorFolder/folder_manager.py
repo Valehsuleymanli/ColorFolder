@@ -290,13 +290,12 @@ def apply_folder_color(
     ico_filename = f"{ICON_PREFIX}{clean_hex}_{style}_{badge}_{nonce}.ico"
     ico_full_path = os.path.join(norm_folder, ico_filename)
 
-    # Əvvəlcə yeni ikonu yaz (icazə xətası olarsa köhnə ikon silinməsin!)
+    # Əvvəlcə yeni ikonu yaz (köhnəsini HƏLƏ silmə ki, Explorer sarı qovluğa düşməsin!)
     save_folder_ico(ico_full_path, hex_color=std_hex, style=style, badge=badge)
     ctypes.windll.kernel32.SetFileAttributesW(
         ico_full_path, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
     )
 
-    _clear_old_icons(norm_folder, keep_filename=ico_filename)
     ini_path = _ensure_unicode_desktop_ini(norm_folder)
 
     # Tam yol (absolute path) istifadə et: nisbi adlar (relative path) Windows 10/11-də
@@ -322,6 +321,11 @@ def apply_folder_color(
     if need_fallback:
         _fallback_write_desktop_ini(norm_folder, ico_full_path)
 
+    if os.path.exists(ini_path):
+        ctypes.windll.kernel32.SetFileAttributesW(
+            ini_path, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
+        )
+
     # Rəsmi Shell API (PathMakeSystemFolderW) + ReadOnly atributu — Explorer desktop.ini-ni heç vaxt atlamasın
     try:
         ctypes.windll.shlwapi.PathMakeSystemFolderW(norm_folder)
@@ -333,10 +337,8 @@ def apply_folder_color(
             norm_folder, cur_attr | FILE_ATTRIBUTE_READONLY
         )
 
-    if os.path.exists(ini_path):
-        ctypes.windll.kernel32.SetFileAttributesW(
-            ini_path, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
-        )
+    # Yalnız desktop.ini yeniləndikdən sonra köhnə ikonları sil
+    _clear_old_icons(norm_folder, keep_filename=ico_filename)
 
     if notify:
         _notify_explorer(norm_folder)

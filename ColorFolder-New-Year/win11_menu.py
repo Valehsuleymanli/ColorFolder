@@ -312,11 +312,12 @@ public static class FolderHelper {
     private static void NotifyFolder(string folder) {
         string iniPath = Path.Combine(folder, "desktop.ini");
         if (File.Exists(iniPath))
-            SHChangeNotify(0x00000800, 0x3005, iniPath, IntPtr.Zero);
-        SHChangeNotify(0x00002000, 0x1005, folder, IntPtr.Zero);
+            SHChangeNotify(0x00000800, 0x1005, iniPath, IntPtr.Zero); // SHCNE_ATTRIBUTES | SHCNF_FLUSH
+        SHChangeNotify(0x00000800, 0x1005, folder, IntPtr.Zero);      // SHCNE_ATTRIBUTES on folder
+        SHChangeNotify(0x00002000, 0x1005, folder, IntPtr.Zero);      // SHCNE_UPDATEITEM | SHCNF_FLUSH
         string parent = Path.GetDirectoryName(folder);
         if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
-            SHChangeNotify(0x00001000, 0x3005, parent, IntPtr.Zero);
+            SHChangeNotify(0x00001000, 0x3005, parent, IntPtr.Zero);  // SHCNE_UPDATEDIR | SHCNF_FLUSHNOWAIT
     }
 
     public static void EnsureNewYearWatcher() {
@@ -359,7 +360,6 @@ public static class FolderHelper {
                 string destIco = Path.Combine(folder, icoName);
                 File.Copy(srcIconPath, destIco, true);
                 SetFileAttributesW(destIco, ATTR_HIDDEN | ATTR_SYSTEM);
-                ClearOldIcons(folder, icoName);
 
                 SHFOLDERCUSTOMSETTINGS fcs = new SHFOLDERCUSTOMSETTINGS();
                 fcs.dwSize = (uint)Marshal.SizeOf(typeof(SHFOLDERCUSTOMSETTINGS));
@@ -371,19 +371,19 @@ public static class FolderHelper {
                 fcs.cchInfoTip = 0;
                 int hr = SHGetSetFolderCustomSettings(ref fcs, folder, 0x00000002);
                 if (hr != 0) FallbackWriteDesktopIni(iniPath, destIco);
+                if (File.Exists(iniPath))
+                    SetFileAttributesW(iniPath, ATTR_HIDDEN | ATTR_SYSTEM);
                 try { PathMakeSystemFolderW(folder); } catch { }
-
                 uint dirAttr = GetFileAttributesW(folder);
                 if (dirAttr != INVALID_ATTR)
                     SetFileAttributesW(folder, dirAttr | ATTR_READONLY);
-                if (File.Exists(iniPath))
-                    SetFileAttributesW(iniPath, ATTR_HIDDEN | ATTR_SYSTEM);
 
+                ClearOldIcons(folder, icoName);
                 NotifyFolder(folder);
             } catch { }
         }
         EnsureNewYearWatcher();
-        if (folders.Count > 1)
+        if (folders.Count > 0)
             SHChangeNotify(0x08000000, 0x3000, IntPtr.Zero, IntPtr.Zero);
     }
 

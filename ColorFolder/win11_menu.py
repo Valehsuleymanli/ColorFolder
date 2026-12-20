@@ -310,11 +310,12 @@ public static class FolderHelper {
     private static void NotifyFolder(string folder) {
         string iniPath = Path.Combine(folder, "desktop.ini");
         if (File.Exists(iniPath))
-            SHChangeNotify(0x00000800, 0x3005, iniPath, IntPtr.Zero);
-        SHChangeNotify(0x00002000, 0x1005, folder, IntPtr.Zero);
+            SHChangeNotify(0x00000800, 0x1005, iniPath, IntPtr.Zero); // SHCNE_ATTRIBUTES | SHCNF_FLUSH
+        SHChangeNotify(0x00000800, 0x1005, folder, IntPtr.Zero);      // SHCNE_ATTRIBUTES on folder
+        SHChangeNotify(0x00002000, 0x1005, folder, IntPtr.Zero);      // SHCNE_UPDATEITEM | SHCNF_FLUSH
         string parent = Path.GetDirectoryName(folder);
         if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
-            SHChangeNotify(0x00001000, 0x3005, parent, IntPtr.Zero);
+            SHChangeNotify(0x00001000, 0x3005, parent, IntPtr.Zero);  // SHCNE_UPDATEDIR | SHCNF_FLUSHNOWAIT
     }
 
     public static void ApplyInstantColor(List<string> folders, string hexCode, string srcIconPath) {
@@ -332,14 +333,13 @@ public static class FolderHelper {
                 string iniPath = Path.Combine(folder, "desktop.ini");
                 EnsureUnicodeIni(iniPath);
 
-                // Əvvəlcə yeni ikonu yaz, uğurlu olduqdan sonra köhnələri sil (itki olmasın)
+                // 1. Əvvəlcə yeni ikonu yaz (köhnəsini HƏLƏ silmə ki, Explorer sarı qovluğa düşməsin!)
                 string icoName = ".qovluq_rengi_" + cleanHex + "_win11_none_" + nonce + ".ico";
                 string destIco = Path.Combine(folder, icoName);
                 File.Copy(srcIconPath, destIco, true);
                 SetFileAttributesW(destIco, ATTR_HIDDEN | ATTR_SYSTEM);
-                ClearOldIcons(folder, icoName);
 
-                // Tam yol (absolute path) istifadə et ki, Windows iconcache yenilənəndə sarı qovluğa qayıtmasın
+                // 2. desktop.ini-ni yeni ikonun tam yolu ilə yenilə
                 SHFOLDERCUSTOMSETTINGS fcs = new SHFOLDERCUSTOMSETTINGS();
                 fcs.dwSize = (uint)Marshal.SizeOf(typeof(SHFOLDERCUSTOMSETTINGS));
                 fcs.dwMask = 0x00000010; // FCSM_ICONFILE
@@ -349,17 +349,23 @@ public static class FolderHelper {
                 int hr = SHGetSetFolderCustomSettings(ref fcs, folder, 0x00000002); // FCS_FORCEWRITE
                 if (hr != 0) FallbackWriteDesktopIni(iniPath, destIco);
 
+                // 3. Atributları bərkit
+                if (File.Exists(iniPath))
+                    SetFileAttributesW(iniPath, ATTR_HIDDEN | ATTR_SYSTEM);
                 try { PathMakeSystemFolderW(folder); } catch { }
                 uint dirAttr = GetFileAttributesW(folder);
                 if (dirAttr != INVALID_ATTR)
                     SetFileAttributesW(folder, dirAttr | ATTR_READONLY);
-                if (File.Exists(iniPath))
-                    SetFileAttributesW(iniPath, ATTR_HIDDEN | ATTR_SYSTEM);
 
+                // 4. Yalnız indi köhnə .ico fayllarını təmizlə
+                ClearOldIcons(folder, icoName);
+
+                // 5. Explorer-ə dərhal yenilənmə siqnalı göndər
                 NotifyFolder(folder);
             } catch { }
         }
-        if (folders.Count > 1)
+        // Windows 11 Desktop/Explorer ikon keşinin ilk klikdə dərhal yenilənməsi üçün
+        if (folders.Count > 0)
             SHChangeNotify(0x08000000, 0x3000, IntPtr.Zero, IntPtr.Zero);
     }
 

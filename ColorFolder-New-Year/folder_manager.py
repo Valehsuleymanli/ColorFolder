@@ -226,7 +226,6 @@ def apply_folder_color(
         ico_full_path, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
     )
 
-    _clear_old_icons(norm_folder, keep_filename=ico_filename)
     ini_path = _ensure_unicode_desktop_ini(norm_folder)
 
     fcs = SHFOLDERCUSTOMSETTINGS()
@@ -254,6 +253,11 @@ def apply_folder_color(
     if style == "newyear" and start_watcher:
         ensure_newyear_watcher_running(register_autostart=True)
 
+    if os.path.exists(ini_path):
+        ctypes.windll.kernel32.SetFileAttributesW(
+            ini_path, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
+        )
+
     try:
         ctypes.windll.shlwapi.PathMakeSystemFolderW(norm_folder)
     except Exception:
@@ -264,10 +268,7 @@ def apply_folder_color(
             norm_folder, cur_attr | FILE_ATTRIBUTE_READONLY
         )
 
-    if os.path.exists(ini_path):
-        ctypes.windll.kernel32.SetFileAttributesW(
-            ini_path, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
-        )
+    _clear_old_icons(norm_folder, keep_filename=ico_filename)
 
     if notify:
         _notify_explorer(norm_folder)
