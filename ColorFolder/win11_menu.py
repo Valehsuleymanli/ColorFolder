@@ -360,13 +360,10 @@ public static class FolderHelper {
                 // 4. Yalnız indi köhnə .ico fayllarını təmizlə
                 ClearOldIcons(folder, icoName);
 
-                // 5. Explorer-ə dərhal yenilənmə siqnalı göndər
+                // 5. Explorer-ə yalnız bu qovluq üçün dərhal yenilənmə siqnalı göndər (ekran ağarıb yanmasın!)
                 NotifyFolder(folder);
             } catch { }
         }
-        // Windows 11 Desktop/Explorer ikon keşinin ilk klikdə dərhal yenilənməsi üçün
-        if (folders.Count > 0)
-            SHChangeNotify(0x08000000, 0x3000, IntPtr.Zero, IntPtr.Zero);
     }
 
     public static void ResetInstantColor(List<string> folders) {

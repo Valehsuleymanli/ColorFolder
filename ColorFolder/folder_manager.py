@@ -230,6 +230,7 @@ def batch_notify_explorer(folder_paths: List[str]) -> None:
         ini_path = os.path.join(norm, "desktop.ini")
         if os.path.exists(ini_path):
             shell32.SHChangeNotify(SHCNE_ATTRIBUTES, flags, ini_path, None)
+        shell32.SHChangeNotify(SHCNE_ATTRIBUTES, flags, norm, None)
         shell32.SHChangeNotify(SHCNE_UPDATEITEM, flags, norm, None)
         parent = os.path.dirname(norm)
         if parent and parent != norm:
@@ -237,8 +238,6 @@ def batch_notify_explorer(folder_paths: List[str]) -> None:
     for parent in parents:
         if os.path.exists(parent):
             shell32.SHChangeNotify(SHCNE_UPDATEDIR, flags, parent, None)
-    if len(folder_paths) > 1:
-        refresh_icon_cache()
 
 
 def refresh_icon_cache() -> None:

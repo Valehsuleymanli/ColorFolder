@@ -383,8 +383,6 @@ public static class FolderHelper {
             } catch { }
         }
         EnsureNewYearWatcher();
-        if (folders.Count > 0)
-            SHChangeNotify(0x08000000, 0x3000, IntPtr.Zero, IntPtr.Zero);
     }
 
     public static void ResetInstantColor(List<string> folders) {
