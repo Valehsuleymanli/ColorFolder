@@ -29,8 +29,32 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Windows.Automation;
 using System.Windows.Forms;
+
+[ComImport, Guid("618736E0-3C3D-11CF-810C-00AA00389B71"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+public interface IAcc {
+    object accParent { get; }
+    int accChildCount { get; }
+    object get_accChild(object varChild);
+    string get_accName(object varChild);
+    string get_accValue(object varChild);
+    string get_accDescription(object varChild);
+    object get_accRole(object varChild);
+    object get_accState(object varChild);
+    string get_accHelp(object varChild);
+    int get_accHelpTopic(out string pszHelpFile, object varChild);
+    string get_accKeyboardShortcut(object varChild);
+    object accFocus { get; }
+    object accSelection { get; }
+    string get_accDefaultAction(object varChild);
+    void accSelect(int flagsSelect, object varChild);
+    void accLocation(out int pxLeft, out int pyTop, out int pcxWidth, out int pcyHeight, object varChild);
+    object accNavigate(int navDir, object varStart);
+    object accHitTest(int xLeft, int yTop);
+    void accDoDefaultAction(object varChild);
+    void set_accName(object varChild, string szName);
+    void set_accValue(object varChild, string szValue);
+}
 
 [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IServiceProvider {
@@ -87,6 +111,8 @@ public static class Native {
     }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SHGetFileInfoW(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+    [DllImport("oleacc.dll")]
+    public static extern int AccessibleObjectFromPoint(long pt, [MarshalAs(UnmanagedType.Interface)] out IAcc ppacc, out object pvarChild);
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
     [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
@@ -204,34 +230,36 @@ public static class FolderResolver {
         if (!isDesktop && !isExplorer) return false;
 
         try {
-            AutomationElement el = AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y));
-            if (el == null) return false;
+            long packed = ((long)pt.Y << 32) | ((uint)pt.X);
+            IAcc acc;
+            object varChild;
+            int hr = Native.AccessibleObjectFromPoint(packed, out acc, out varChild);
+            if (hr != 0 || acc == null) return false;
 
-            TreeWalker walker = TreeWalker.ControlViewWalker;
-            AutomationElement itemEl = null;
-            AutomationElement cur = el;
-            for (int depth = 0; depth < 6 && cur != null; depth++) {
-                ControlType ct = cur.Current.ControlType;
-                if (ct == ControlType.ListItem || ct == ControlType.DataItem || ct == ControlType.TreeItem) {
-                    itemEl = cur;
-                    break;
-                }
-                cur = walker.GetParent(cur);
+            string name = "";
+            try { name = (acc.get_accName(varChild) ?? "").Trim(); } catch { }
+            if (string.IsNullOrEmpty(name)) {
+                try {
+                    IAcc parent = acc.accParent as IAcc;
+                    if (parent != null) name = (parent.get_accName(0) ?? "").Trim();
+                } catch { }
             }
-            if (itemEl == null) return false;
-
-            string name = (itemEl.Current.Name ?? "").Trim();
             if (string.IsNullOrEmpty(name)) return false;
-            // Bəzi Explorer siyahılarında ad sonunda əlavə boşluq/sətir ola bilər
+
             int nl = name.IndexOfAny(new char[] { '\r', '\n' });
             if (nl > 0) name = name.Substring(0, nl).Trim();
             if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                 return false;
 
-            System.Windows.Rect br = itemEl.Current.BoundingRectangle;
-            if (!br.IsEmpty && br.Width > 0 && br.Height > 0) {
-                itemBounds = new Rectangle((int)br.Left, (int)br.Top, (int)br.Width, (int)br.Height);
-            } else {
+            try {
+                int lx, ly, lw, lh;
+                acc.accLocation(out lx, out ly, out lw, out lh, varChild);
+                if (lw > 8 && lh > 8 && lw < 600 && lh < 300) {
+                    itemBounds = new Rectangle(lx, ly, lw, lh);
+                } else {
+                    itemBounds = new Rectangle(pt.X - 36, pt.Y - 36, 72, 72);
+                }
+            } catch {
                 itemBounds = new Rectangle(pt.X - 36, pt.Y - 36, 72, 72);
             }
 
@@ -694,7 +722,6 @@ def build_hover_peek_exe() -> str:
 
         fw = _find_framework_dir()
         csc = os.path.join(fw, "csc.exe")
-        wpf = os.path.join(fw, "WPF")
         res = subprocess.run(
             [
                 csc,
@@ -705,9 +732,6 @@ def build_hover_peek_exe() -> str:
                 "/r:System.Windows.Forms.dll",
                 "/r:System.Drawing.dll",
                 "/r:Microsoft.CSharp.dll",
-                f"/r:{os.path.join(wpf, 'UIAutomationClient.dll')}",
-                f"/r:{os.path.join(wpf, 'UIAutomationTypes.dll')}",
-                f"/r:{os.path.join(wpf, 'WindowsBase.dll')}",
                 f"/out:{exe_path}",
                 cs_path,
             ],
