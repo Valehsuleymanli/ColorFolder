@@ -74,6 +74,17 @@ public static class Native {
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
+
+    public static void EnablePerMonitorDpi() {
+        try {
+            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+            if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return;
+        } catch { }
+        try { SetProcessDPIAware(); } catch { }
+    }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SHGetFileInfoW(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
     [DllImport("dwmapi.dll")]
@@ -187,7 +198,8 @@ public static class FolderResolver {
         if (root == IntPtr.Zero) root = under;
 
         string rootCls = Native.GetClassName(root);
-        bool isDesktop = (rootCls == "Progman" || rootCls == "WorkerW");
+        string underCls = Native.GetClassName(under);
+        bool isDesktop = (rootCls == "Progman" || rootCls == "WorkerW" || underCls == "SysListView32" || underCls == "SHELLDLL_DefView");
         bool isExplorer = (rootCls == "CabinetWClass");
         if (!isDesktop && !isExplorer) return false;
 
@@ -198,7 +210,7 @@ public static class FolderResolver {
             TreeWalker walker = TreeWalker.ControlViewWalker;
             AutomationElement itemEl = null;
             AutomationElement cur = el;
-            for (int depth = 0; depth < 4 && cur != null; depth++) {
+            for (int depth = 0; depth < 6 && cur != null; depth++) {
                 ControlType ct = cur.Current.ControlType;
                 if (ct == ControlType.ListItem || ct == ControlType.DataItem || ct == ControlType.TreeItem) {
                     itemEl = cur;
@@ -209,6 +221,10 @@ public static class FolderResolver {
             if (itemEl == null) return false;
 
             string name = (itemEl.Current.Name ?? "").Trim();
+            if (string.IsNullOrEmpty(name)) return false;
+            // Bəzi Explorer siyahılarında ad sonunda əlavə boşluq/sətir ola bilər
+            int nl = name.IndexOfAny(new char[] { '\r', '\n' });
+            if (nl > 0) name = name.Substring(0, nl).Trim();
             if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                 return false;
 
@@ -220,10 +236,14 @@ public static class FolderResolver {
             }
 
             if (isDesktop) {
-                string[] desktopRoots = new string[] {
-                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
-                };
+                List<string> desktopRoots = new List<string>();
+                desktopRoots.Add(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+                desktopRoots.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
+                string oneDrive = Environment.GetEnvironmentVariable("OneDrive");
+                if (!string.IsNullOrEmpty(oneDrive)) {
+                    desktopRoots.Add(Path.Combine(oneDrive, "Desktop"));
+                    desktopRoots.Add(Path.Combine(oneDrive, "Masa\u00FCst\u00FC"));
+                }
                 foreach (string dr in desktopRoots) {
                     if (string.IsNullOrEmpty(dr)) continue;
                     string cand = Path.Combine(dr, name);
@@ -518,9 +538,11 @@ public static class Program {
     private static Rectangle _anchorRect = Rectangle.Empty;
     private static string _activeFolder = "";
     private static bool _shown = false;
+    private static bool _triedHere = false;
 
     [STAThread]
     public static void Main(string[] args) {
+        Native.EnablePerMonitorDpi();
         bool createdNew;
         using (Mutex m = new Mutex(true, "Local\\ColorFolderHoverPeekService", out createdNew)) {
             if (!createdNew) return;
@@ -532,12 +554,18 @@ public static class Program {
             IntPtr dummy = _popup.Handle;
 
             _timer = new System.Windows.Forms.Timer();
-            _timer.Interval = 110;
+            _timer.Interval = 90;
             _timer.Tick += OnTick;
             _timer.Start();
 
             Application.Run();
         }
+    }
+
+    private static Point GetPhysicalCursor() {
+        Native.POINT np;
+        if (Native.GetCursorPos(out np)) return new Point(np.X, np.Y);
+        return Cursor.Position;
     }
 
     private static bool AnyMouseButtonDown() {
@@ -546,26 +574,28 @@ public static class Program {
     }
 
     private static void OnTick(object sender, EventArgs e) {
-        Point pt = Cursor.Position;
+        Point pt = GetPhysicalCursor();
 
         if (_shown) {
             if (!Native.IsWindowVisible(_popup.Handle)) {
                 _shown = false;
                 _activeFolder = "";
                 _stillMs = 0;
+                _triedHere = false;
                 return;
             }
             // Escape basılsa və ya pəncərədən kənara kliklənərsə dərhal gizlət
             bool esc = (Native.GetAsyncKeyState(0x1B) & 0x8000) != 0;
             Rectangle popRect = _popup.Bounds;
-            Rectangle popPadded = Rectangle.Inflate(popRect, 14, 14);
-            Rectangle anchorPadded = Rectangle.Inflate(_anchorRect, 12, 12);
+            Rectangle popPadded = Rectangle.Inflate(popRect, 18, 18);
+            Rectangle anchorPadded = Rectangle.Inflate(_anchorRect, 14, 14);
 
             if (esc || (AnyMouseButtonDown() && !popRect.Contains(pt))) {
                 _popup.HidePopup();
                 _shown = false;
                 _activeFolder = "";
                 _stillMs = 0;
+                _triedHere = true;
                 return;
             }
 
@@ -580,6 +610,7 @@ public static class Program {
                     _activeFolder = "";
                     _stillMs = 0;
                     _outsideMs = 0;
+                    _triedHere = false;
                 }
             }
             return;
@@ -588,20 +619,24 @@ public static class Program {
         // Sürükləmə (drag) zamanı heç vaxt açma
         if (AnyMouseButtonDown()) {
             _stillMs = 0;
+            _triedHere = false;
             _lastPt = pt;
             return;
         }
 
         int dx = Math.Abs(pt.X - _lastPt.X);
         int dy = Math.Abs(pt.Y - _lastPt.Y);
-        if (dx > 5 || dy > 5) {
+        if (dx > 6 || dy > 6) {
             _lastPt = pt;
             _stillMs = 0;
+            _triedHere = false;
             return;
         }
 
+        if (_triedHere) return;
         _stillMs += _timer.Interval;
-        if (_stillMs >= 460 && _stillMs < 600) {
+        if (_stillMs >= 380) {
+            _triedHere = true;
             string folder;
             Rectangle rect;
             if (FolderResolver.TryResolveHoveredFolder(pt, out folder, out rect)) {
