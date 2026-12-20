@@ -1997,6 +1997,12 @@ class ColorFolderApp:
                 if applied:
                     record_history_batch([(p, sel_hex, sel_style, sel_badge) for p in applied])
                     batch_notify_explorer(applied)
+                    if IS_WINDOWS and sel_badge != "none":
+                        try:
+                            from win11_menu import ensure_badge_menu_icons
+                            ensure_badge_menu_icons(sel_style, sel_badge)
+                        except Exception:
+                            pass
             finally:
                 if not self._closed:
                     self.root.after(0, lambda: _finish(applied, errors))
@@ -2234,6 +2240,12 @@ def main() -> int:
             applied.append(folder)
         record_history_batch([(p, normalize_hex(args.apply), args.style, args.badge) for p in applied])
         batch_notify_explorer(applied)
+        if IS_WINDOWS and args.badge != "none":
+            try:
+                from win11_menu import ensure_badge_menu_icons
+                ensure_badge_menu_icons(args.style, args.badge)
+            except Exception:
+                pass
         return 0
     if args.reset and args.folders:
         reset_ok = []

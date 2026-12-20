@@ -337,24 +337,91 @@ public static class FolderHelper {
         } catch { }
     }
 
+    private static void DetectStockingDesign(string folder, out string styleOut, out string badgeOut) {
+        styleOut = "newyear";
+        badgeOut = "none";
+        try {
+            foreach (string f in Directory.GetFiles(folder, ".qovluq_rengi_*.ico")) {
+                string name = Path.GetFileNameWithoutExtension(f);
+                if (name.StartsWith(".qovluq_rengi_")) {
+                    string body = name.Substring(".qovluq_rengi_".Length);
+                    string[] parts = body.Split('_');
+                    if (parts.Length >= 3) {
+                        string st = parts[1].ToLowerInvariant();
+                        string bd = parts[2].ToLowerInvariant();
+                        if (!string.IsNullOrEmpty(st)) styleOut = st;
+                        if (!string.IsNullOrEmpty(bd)) badgeOut = bd;
+                        return;
+                    }
+                }
+            }
+        } catch { }
+    }
+
+    private static bool LaunchCliApply(string folder, string hexCode, string style, string badge) {
+        try {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            string cfg = Path.Combine(dir, "target.txt");
+            if (!File.Exists(cfg)) return false;
+            string[] lines = File.ReadAllLines(cfg, Encoding.UTF8);
+            if (lines.Length == 0 || string.IsNullOrWhiteSpace(lines[0])) return false;
+
+            string exe = lines[0].Trim();
+            if (!File.Exists(exe)) return false;
+
+            StringBuilder args = new StringBuilder();
+            if (lines.Length > 1 && !string.IsNullOrWhiteSpace(lines[1])) {
+                args.Append('"').Append(lines[1].Trim()).Append("\" ");
+            }
+            string clean = folder.TrimEnd('\\');
+            if (clean.EndsWith(":")) clean += "\\.";
+            args.Append("--apply #").Append(hexCode.TrimStart('#'))
+                .Append(" --style ").Append(style)
+                .Append(" --badge ").Append(badge)
+                .Append(" \"").Append(clean).Append('"');
+
+            ProcessStartInfo psi = new ProcessStartInfo(exe, args.ToString());
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.WorkingDirectory = Path.GetDirectoryName(exe) ?? dir;
+            Process.Start(psi);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     public static void ApplyInstantNewYearStocking(List<string> folders, string hexCode, string srcIconPath) {
         if (!File.Exists(srcIconPath)) return;
         byte[] rnd = new byte[2];
         using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider()) { rng.GetBytes(rnd); }
         string nonce = BitConverter.ToString(rnd).Replace("-", "").ToLowerInvariant();
         string cleanHex = hexCode.TrimStart('#').ToLowerInvariant();
+        string iconsDir = Path.GetDirectoryName(srcIconPath) ?? "";
 
         foreach (string raw in folders) {
             try {
                 string folder = Path.GetFullPath(raw);
                 if (!Directory.Exists(folder) || IsDriveRoot(folder)) continue;
 
+                string effectiveStyle, effectiveBadge;
+                DetectStockingDesign(folder, out effectiveStyle, out effectiveBadge);
+                string actualSrc = srcIconPath;
+                if (effectiveBadge != "none") {
+                    string badgedSrc = Path.Combine(iconsDir, "stocking_" + effectiveStyle + "_" + effectiveBadge + "_" + cleanHex + ".ico");
+                    if (File.Exists(badgedSrc)) {
+                        actualSrc = badgedSrc;
+                    } else if (LaunchCliApply(folder, cleanHex, effectiveStyle, effectiveBadge)) {
+                        continue;
+                    }
+                }
+
                 string iniPath = Path.Combine(folder, "desktop.ini");
                 EnsureUnicodeIni(iniPath);
 
-                string icoName = ".qovluq_rengi_" + cleanHex + "_newyear_none_" + nonce + ".ico";
+                string icoName = ".qovluq_rengi_" + cleanHex + "_" + effectiveStyle + "_" + effectiveBadge + "_" + nonce + ".ico";
                 string destIco = Path.Combine(folder, icoName);
-                File.Copy(srcIconPath, destIco, true);
+                File.Copy(actualSrc, destIco, true);
                 SetFileAttributesW(destIco, ATTR_HIDDEN | ATTR_SYSTEM);
 
                 string icoRel = @".\" + icoName;
@@ -956,6 +1023,20 @@ def _find_csc() -> str:
         if os.path.exists(c):
             return c
     raise FileNotFoundError(".NET Framework C# kompilyatoru (csc.exe) tapılmadı.")
+
+
+def ensure_badge_menu_icons(style: str, badge: str) -> None:
+    if not badge or badge == "none":
+        return
+    try:
+        icons_dir = os.path.join(get_win11_menu_dir(), "icons")
+        os.makedirs(icons_dir, exist_ok=True)
+        for _title, slug, hx in QUICK_MENU_COLORS:
+            sp = os.path.join(icons_dir, f"stocking_{style}_{badge}_{slug}.ico")
+            if not os.path.exists(sp):
+                save_folder_ico(sp, hex_color=hx, style=style, badge=badge)
+    except Exception:
+        pass
 
 
 def _ensure_submenu_color_icons(menu_dir: str) -> None:

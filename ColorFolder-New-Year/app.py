@@ -1966,6 +1966,12 @@ class ColorFolderNewYearApp:
                     if sel_style == "newyear":
                         ensure_newyear_watcher_running(register_autostart=True)
                     batch_notify_explorer(applied)
+                    if sel_badge != "none":
+                        try:
+                            from win11_menu import ensure_badge_menu_icons
+                            ensure_badge_menu_icons(sel_style, sel_badge)
+                        except Exception:
+                            pass
             finally:
                 if not self._closed:
                     self.root.after(0, lambda: _finish(applied, errors))
@@ -2213,6 +2219,12 @@ def main() -> int:
         if args.style == "newyear":
             ensure_newyear_watcher_running(register_autostart=True)
         batch_notify_explorer(applied)
+        if args.badge != "none":
+            try:
+                from win11_menu import ensure_badge_menu_icons
+                ensure_badge_menu_icons(args.style, args.badge)
+            except Exception:
+                pass
         return 0
 
     if args.reset and args.folders:

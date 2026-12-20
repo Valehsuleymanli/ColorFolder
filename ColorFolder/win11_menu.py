@@ -314,7 +314,18 @@ public static class FolderHelper {
             SHChangeNotify(0x00001000, 0x3005, parent, IntPtr.Zero); // SHCNE_UPDATEDIR | SHCNF_FLUSHNOWAIT
     }
 
-    private static string DetectFolderStyle(string folder) {
+    private static bool IsKnownStyle(string st) {
+        return st == "win11" || st == "glossy" || st == "glass" || st == "xp" || st == "flat";
+    }
+
+    private static bool IsKnownBadge(string bd) {
+        return bd == "none" || bd == "star" || bd == "heart" || bd == "check" || bd == "important"
+            || bd == "lock" || bd == "code" || bd == "work" || bd == "media" || bd == "music";
+    }
+
+    private static void DetectFolderDesign(string folder, out string styleOut, out string badgeOut) {
+        styleOut = "win11";
+        badgeOut = "none";
         try {
             foreach (string f in Directory.GetFiles(folder, ".qovluq_rengi_*.ico")) {
                 string name = Path.GetFileNameWithoutExtension(f);
@@ -323,8 +334,12 @@ public static class FolderHelper {
                     string[] parts = body.Split('_');
                     if (parts.Length >= 2) {
                         string st = parts[1].ToLowerInvariant();
-                        if (st == "win11" || st == "glossy" || st == "glass" || st == "xp" || st == "flat")
-                            return st;
+                        if (IsKnownStyle(st)) styleOut = st;
+                        if (parts.Length >= 3) {
+                            string bd = parts[2].ToLowerInvariant();
+                            if (IsKnownBadge(bd)) badgeOut = bd;
+                        }
+                        return;
                     }
                 }
             }
@@ -333,11 +348,42 @@ public static class FolderHelper {
             string stPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "style.txt");
             if (File.Exists(stPath)) {
                 string st = File.ReadAllText(stPath, Encoding.UTF8).Trim().ToLowerInvariant();
-                if (st == "win11" || st == "glossy" || st == "glass" || st == "xp" || st == "flat")
-                    return st;
+                if (IsKnownStyle(st)) styleOut = st;
             }
         } catch { }
-        return "win11";
+    }
+
+    private static bool LaunchCliApply(string folder, string hexCode, string style, string badge) {
+        try {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            string cfg = Path.Combine(dir, "target.txt");
+            if (!File.Exists(cfg)) return false;
+            string[] lines = File.ReadAllLines(cfg, Encoding.UTF8);
+            if (lines.Length == 0 || string.IsNullOrWhiteSpace(lines[0])) return false;
+
+            string exe = lines[0].Trim();
+            if (!File.Exists(exe)) return false;
+
+            StringBuilder args = new StringBuilder();
+            if (lines.Length > 1 && !string.IsNullOrWhiteSpace(lines[1])) {
+                args.Append('"').Append(lines[1].Trim()).Append("\" ");
+            }
+            string clean = folder.TrimEnd('\\');
+            if (clean.EndsWith(":")) clean += "\\.";
+            args.Append("--apply #").Append(hexCode.TrimStart('#'))
+                .Append(" --style ").Append(style)
+                .Append(" --badge ").Append(badge)
+                .Append(" \"").Append(clean).Append('"');
+
+            ProcessStartInfo psi = new ProcessStartInfo(exe, args.ToString());
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.WorkingDirectory = Path.GetDirectoryName(exe) ?? dir;
+            Process.Start(psi);
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     public static void ApplyInstantColor(List<string> folders, string hexCode, string srcIconPath) {
@@ -353,16 +399,30 @@ public static class FolderHelper {
                 string folder = Path.GetFullPath(raw);
                 if (!Directory.Exists(folder) || IsDriveRoot(folder)) continue;
 
-                // Qovluğun mövcud üslubunu (və ya tətbiqdə seçilmiş son üslubu) qoru!
-                string effectiveStyle = DetectFolderStyle(folder);
-                string styledSrc = Path.Combine(iconsDir, "color_" + effectiveStyle + "_" + cleanHex + ".ico");
-                string actualSrc = File.Exists(styledSrc) ? styledSrc : srcIconPath;
+                // Qovluğun həm mövcud ÜSLUBUNU, həm də üzərindəki NİŞANINI (simvolunu) qoru!
+                string effectiveStyle;
+                string effectiveBadge;
+                DetectFolderDesign(folder, out effectiveStyle, out effectiveBadge);
+
+                string actualSrc = null;
+                if (effectiveBadge != "none") {
+                    string badgedSrc = Path.Combine(iconsDir, "color_" + effectiveStyle + "_" + effectiveBadge + "_" + cleanHex + ".ico");
+                    if (File.Exists(badgedSrc)) {
+                        actualSrc = badgedSrc;
+                    } else if (LaunchCliApply(folder, cleanHex, effectiveStyle, effectiveBadge)) {
+                        continue;
+                    }
+                }
+                if (actualSrc == null) {
+                    string styledSrc = Path.Combine(iconsDir, "color_" + effectiveStyle + "_" + cleanHex + ".ico");
+                    actualSrc = File.Exists(styledSrc) ? styledSrc : srcIconPath;
+                }
 
                 string iniPath = Path.Combine(folder, "desktop.ini");
                 EnsureUnicodeIni(iniPath);
 
                 // 1. Əvvəlcə yeni ikonu yaz (köhnəsini HƏLƏ silmə!)
-                string icoName = ".qovluq_rengi_" + cleanHex + "_" + effectiveStyle + "_none_" + nonce + ".ico";
+                string icoName = ".qovluq_rengi_" + cleanHex + "_" + effectiveStyle + "_" + effectiveBadge + "_" + nonce + ".ico";
                 string destIco = Path.Combine(folder, icoName);
                 File.Copy(actualSrc, destIco, true);
                 SetFileAttributesW(destIco, ATTR_HIDDEN | ATTR_SYSTEM);
@@ -988,6 +1048,23 @@ def save_active_menu_style(style: str) -> None:
         with open(st_path, "w", encoding="utf-8") as f:
             f.write(style)
     except OSError:
+        pass
+
+
+def ensure_badge_menu_icons(style: str, badge: str) -> None:
+    """Seçilmiş (üslub + nişan) kombinasiyası üçün sağ klik rəng ikonlarını keşləyir (~15ms keçid üçün)."""
+    if not badge or badge == "none":
+        return
+    if style not in ("win11", "glossy", "glass", "xp", "flat"):
+        return
+    try:
+        icons_dir = os.path.join(get_win11_menu_dir(), "icons")
+        os.makedirs(icons_dir, exist_ok=True)
+        for _title, slug, hx in QUICK_MENU_COLORS:
+            sp = os.path.join(icons_dir, f"color_{style}_{badge}_{slug}.ico")
+            if not os.path.exists(sp):
+                save_folder_ico(sp, hex_color=hx, style=style, badge=badge)
+    except Exception:
         pass
 
 
