@@ -19,7 +19,6 @@ from icon_generator import render_app_logo, save_app_ico, save_folder_ico
 
 PACKAGE_NAME = "QovluqRengi.ModernMenu"
 COM_CLSID = "7A9C3E21-4B6D-4F8A-9E2C-1D5F8B3A6C40"
-PEEK_COM_CLSID = "8B4E5F32-5C7E-4A9B-8F3D-2E6A9C4B7D51"
 CREATE_NO_WINDOW = 0x08000000
 
 # Sağ klik alt-menyusunda göstəriləcək sürətli rənglər
@@ -710,226 +709,6 @@ public class QovluqExplorerCommand : IExplorerCommand, IObjectWithSite {
     }
 }
 
-public class PeekItemCommand : IExplorerCommand {
-    public enum ItemKind { File, Folder, Separator, Empty, OpenAll }
-
-    private readonly ItemKind _kind;
-    private readonly string _title;
-    private readonly string _targetPath;
-    private readonly Guid _guid;
-
-    public PeekItemCommand(ItemKind kind, string title, string targetPath, int index) {
-        _kind = kind;
-        _title = title;
-        _targetPath = targetPath;
-        _guid = new Guid(string.Format("8B4E5F32-5C7E-4A9B-8F3D-{0:X12}", 0x200000 + index));
-    }
-
-    public int GetTitle(IShellItemArray psiItemArray, out string ppszName) {
-        ppszName = (_kind == ItemKind.Separator) ? null : _title;
-        return 0;
-    }
-
-    public int GetIcon(IShellItemArray psiItemArray, out string ppszIcon) {
-        if (_kind == ItemKind.Folder || _kind == ItemKind.OpenAll) {
-            ppszIcon = "shell32.dll,3";
-            return 0;
-        }
-        if (_kind == ItemKind.File) {
-            ppszIcon = "shell32.dll,0";
-            return 0;
-        }
-        ppszIcon = null;
-        return unchecked((int)0x80004001);
-    }
-
-    public int GetToolTip(IShellItemArray psiItemArray, out string ppszInfotip) {
-        ppszInfotip = _targetPath;
-        return 0;
-    }
-
-    public int GetCanonicalName(out Guid pguidCommandName) {
-        pguidCommandName = _guid;
-        return 0;
-    }
-
-    public int GetState(IShellItemArray psiItemArray, bool fOkToBeSlow, out uint pCmdState) {
-        pCmdState = (_kind == ItemKind.Empty) ? 1u : 0u; // 1 = ECS_DISABLED, 0 = ECS_ENABLED
-        return 0;
-    }
-
-    public int Invoke(IShellItemArray psiItemArray, IntPtr pbc) {
-        if (_kind == ItemKind.Separator || _kind == ItemKind.Empty || string.IsNullOrEmpty(_targetPath))
-            return 0;
-        try {
-            ProcessStartInfo psi = new ProcessStartInfo(_targetPath);
-            psi.UseShellExecute = true;
-            Process.Start(psi);
-        } catch { }
-        Program.ScheduleExit(1200);
-        return 0;
-    }
-
-    public int GetFlags(out uint pFlags) {
-        pFlags = (_kind == ItemKind.Separator) ? 0x008u : 0u; // ECF_ISSEPARATOR
-        return 0;
-    }
-
-    public int EnumSubCommands(out IEnumExplorerCommand pEnum) {
-        pEnum = null;
-        return unchecked((int)0x80004001);
-    }
-}
-
-[ComVisible(true), Guid("8B4E5F32-5C7E-4A9B-8F3D-2E6A9C4B7D51")]
-public class FolderPeekRootCommand : IExplorerCommand, IObjectWithSite {
-    private static readonly Guid CmdGuid = new Guid("8B4E5F32-5C7E-4A9B-8F3D-2E6A9C4B7D51");
-    private object _site;
-    private string _currentFolder = "";
-
-    public int SetSite(object pUnkSite) {
-        _site = pUnkSite;
-        Program.Touch();
-        return 0;
-    }
-
-    public int GetSite(ref Guid riid, out object ppvSite) {
-        ppvSite = _site;
-        return 0;
-    }
-
-    public int GetTitle(IShellItemArray psiItemArray, out string ppszName) {
-        Program.Touch();
-        ppszName = "\u0130\u00E7ind\u0259kil\u0259ri A\u00E7";
-        return 0;
-    }
-
-    public int GetIcon(IShellItemArray psiItemArray, out string ppszIcon) {
-        Program.Touch();
-        ppszIcon = "shell32.dll,4";
-        return 0;
-    }
-
-    public int GetToolTip(IShellItemArray psiItemArray, out string ppszInfotip) {
-        ppszInfotip = "Qovlu\u011Fun i\u00E7ind\u0259ki fayl v\u0259 qovluqlar\u0131 birba\u015Fa a\u00E7\u0131n";
-        return 0;
-    }
-
-    public int GetCanonicalName(out Guid pguidCommandName) {
-        pguidCommandName = CmdGuid;
-        return 0;
-    }
-
-    public int GetState(IShellItemArray psiItemArray, bool fOkToBeSlow, out uint pCmdState) {
-        Program.Touch();
-        List<string> paths = FolderHelper.ExtractPaths(psiItemArray, _site);
-        if (paths.Count == 1 && Directory.Exists(paths[0])) {
-            _currentFolder = paths[0];
-            pCmdState = 0; // ECS_ENABLED
-            return 0;
-        }
-        _currentFolder = "";
-        pCmdState = 2; // ECS_HIDDEN
-        return 0;
-    }
-
-    public int Invoke(IShellItemArray psiItemArray, IntPtr pbc) {
-        List<string> paths = FolderHelper.ExtractPaths(psiItemArray, _site);
-        string target = (paths.Count > 0) ? paths[0] : _currentFolder;
-        if (!string.IsNullOrEmpty(target) && Directory.Exists(target)) {
-            try {
-                ProcessStartInfo psi = new ProcessStartInfo(target);
-                psi.UseShellExecute = true;
-                Process.Start(psi);
-            } catch { }
-        }
-        Program.ScheduleExit(1200);
-        return 0;
-    }
-
-    public int GetFlags(out uint pFlags) {
-        pFlags = 0x001u; // ECF_HASSUBCOMMANDS
-        return 0;
-    }
-
-    public int EnumSubCommands(out IEnumExplorerCommand pEnum) {
-        Program.Touch();
-        List<IExplorerCommand> list = new List<IExplorerCommand>();
-        int idx = 0;
-        const int MAX_ITEMS = 25;
-
-        if (!string.IsNullOrEmpty(_currentFolder) && Directory.Exists(_currentFolder)) {
-            try {
-                DirectoryInfo di = new DirectoryInfo(_currentFolder);
-                List<DirectoryInfo> dirs = new List<DirectoryInfo>();
-                List<FileInfo> files = new List<FileInfo>();
-
-                foreach (FileSystemInfo fsi in di.GetFileSystemInfos()) {
-                    try {
-                        FileAttributes attrs = fsi.Attributes;
-                        if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) != 0)
-                            continue;
-                        string low = fsi.Name.ToLowerInvariant();
-                        if (low == "desktop.ini" || low.StartsWith(".qovluq_rengi_"))
-                            continue;
-                        if (fsi is DirectoryInfo) dirs.Add((DirectoryInfo)fsi);
-                        else if (fsi is FileInfo) files.Add((FileInfo)fsi);
-                    } catch { }
-                }
-
-                dirs.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
-                files.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
-
-                int total = dirs.Count + files.Count;
-                int shown = 0;
-
-                foreach (DirectoryInfo sub in dirs) {
-                    if (shown >= MAX_ITEMS) break;
-                    list.Add(new PeekItemCommand(PeekItemCommand.ItemKind.Folder, sub.Name, sub.FullName, idx++));
-                    shown++;
-                }
-                foreach (FileInfo fi in files) {
-                    if (shown >= MAX_ITEMS) break;
-                    list.Add(new PeekItemCommand(PeekItemCommand.ItemKind.File, fi.Name, fi.FullName, idx++));
-                    shown++;
-                }
-
-                if (total == 0) {
-                    list.Add(new PeekItemCommand(PeekItemCommand.ItemKind.Empty, "(Bo\u015F qovluq)", "", idx++));
-                } else if (total > MAX_ITEMS) {
-                    list.Add(new PeekItemCommand(PeekItemCommand.ItemKind.Separator, "", "", idx++));
-                    list.Add(new PeekItemCommand(
-                        PeekItemCommand.ItemKind.OpenAll,
-                        "Qovlu\u011Fu A\u00E7 (+" + (total - MAX_ITEMS) + " daha\u2026)",
-                        _currentFolder,
-                        idx++
-                    ));
-                }
-            } catch {
-                list.Add(new PeekItemCommand(PeekItemCommand.ItemKind.Empty, "(Oxuna bilm\u0259di)", "", idx++));
-            }
-        } else {
-            list.Add(new PeekItemCommand(PeekItemCommand.ItemKind.Empty, "(Bo\u015F qovluq)", "", idx++));
-        }
-
-        pEnum = new SubCommandEnumerator(list);
-        return 0;
-    }
-}
-
-public class PeekClassFactory : IClassFactory {
-    public int CreateInstance(object pUnkOuter, ref Guid riid, out IntPtr ppvObject) {
-        ppvObject = IntPtr.Zero;
-        if (pUnkOuter != null) return unchecked((int)0x80040110);
-        FolderPeekRootCommand cmd = new FolderPeekRootCommand();
-        IntPtr unk = Marshal.GetIUnknownForObject(cmd);
-        try { return Marshal.QueryInterface(unk, ref riid, out ppvObject); }
-        finally { Marshal.Release(unk); }
-    }
-
-    public int LockServer(bool fLock) { return 0; }
-}
-
 public class CommandClassFactory : IClassFactory {
     public int CreateInstance(object pUnkOuter, ref Guid riid, out IntPtr ppvObject) {
         ppvObject = IntPtr.Zero;
@@ -1016,14 +795,11 @@ public static class Program {
             }
         }
 
-        // Windows 11 IExplorerCommand COM Server rejimi (Rəng + İçindəkiləri Aç)
+        // Windows 11 IExplorerCommand COM Server rejimi
         uint cookie = 0;
-        uint peekCookie = 0;
         Guid clsid = new Guid("7A9C3E21-4B6D-4F8A-9E2C-1D5F8B3A6C40");
-        Guid peekClsid = new Guid("8B4E5F32-5C7E-4A9B-8F3D-2E6A9C4B7D51");
         int hr = CoRegisterClassObject(ref clsid, new CommandClassFactory(), 4, 1, out cookie);
-        int hr2 = CoRegisterClassObject(ref peekClsid, new PeekClassFactory(), 4, 1, out peekCookie);
-        if (hr < 0 && hr2 < 0) return;
+        if (hr < 0) return;
 
         _timer = new Timer();
         _timer.Interval = 20000;
@@ -1035,7 +811,6 @@ public static class Program {
         Application.Run();
 
         if (cookie != 0) CoRevokeClassObject(cookie);
-        if (peekCookie != 0) CoRevokeClassObject(peekCookie);
     }
 }
 """
@@ -1054,7 +829,7 @@ APPX_MANIFEST_XML = f"""<?xml version="1.0" encoding="utf-8"?>
 
   <Identity Name="{PACKAGE_NAME}"
             Publisher="CN=QovluqRengi"
-            Version="2.5.2.0"
+            Version="2.5.3.0"
             ProcessorArchitecture="x64" />
 
   <Properties>
@@ -1091,7 +866,6 @@ APPX_MANIFEST_XML = f"""<?xml version="1.0" encoding="utf-8"?>
           <com:ComServer>
             <com:ExeServer Executable="QovluqMenuHost.exe" DisplayName="Qovluq Rengleyici Menu Host">
               <com:Class Id="{COM_CLSID}" DisplayName="Qovluq Rengini Deyis" />
-              <com:Class Id="{PEEK_COM_CLSID}" DisplayName="Icindekileri Ac" />
             </com:ExeServer>
           </com:ComServer>
         </com:Extension>
@@ -1099,7 +873,6 @@ APPX_MANIFEST_XML = f"""<?xml version="1.0" encoding="utf-8"?>
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="Directory">
               <desktop5:Verb Id="0000QovluqRengiDir" Clsid="{COM_CLSID}" />
-              <desktop5:Verb Id="0001QovluqRengiPeek" Clsid="{PEEK_COM_CLSID}" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>

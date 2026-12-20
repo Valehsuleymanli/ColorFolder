@@ -62,6 +62,12 @@ from icon_generator import (
     render_app_logo,
     render_folder_image,
 )
+if IS_WINDOWS:
+    from hover_peek import (
+        ensure_hover_peek_running,
+        is_hover_peek_running,
+        stop_hover_peek,
+    )
 
 APP_VERSION = "2.5"
 
@@ -970,6 +976,8 @@ class ColorFolderApp:
         self._render_all_swatches_once()
         self._refresh_design(immediate_tiles=True)
         self._refresh_ctx_btn()
+        if IS_WINDOWS:
+            self._refresh_peek_btn()
         self._update_folder_state()
 
         root.update_idletasks()
@@ -1174,6 +1182,12 @@ class ColorFolderApp:
             tools, "↻  İkonları Yenilə", self._on_refresh_cache, parent_bg=BG_CARD,
             bg=BG_ELEV, hover_bg=HOVER_BG, font=("Segoe UI Semibold", 9), height=34,
         ).pack(side="left", padx=(0, px(8)))
+        if IS_WINDOWS:
+            self.peek_btn = RoundButton(
+                tools, "👁  Qovluq Önizləmə", self._toggle_peek,
+                parent_bg=BG_CARD, font=("Segoe UI Semibold", 9), height=34,
+            )
+            self.peek_btn.pack(side="left", padx=(0, px(8)))
         self.ctx_btn = RoundButton(
             tools, "Sağ Klik Menyusuna Əlavə Et", self._toggle_ctx,
             parent_bg=BG_CARD, font=("Segoe UI Semibold", 9), height=34,
@@ -2053,6 +2067,56 @@ class ColorFolderApp:
         self._update_tree_rows_inplace()
         msg = "Windows Explorer ikon keşi yeniləndi." if IS_WINDOWS else "Fayl meneceri ikonları yeniləndi."
         self._set_status(msg, "info")
+
+    def _refresh_peek_btn(self) -> None:
+        if not IS_WINDOWS or not hasattr(self, "peek_btn"):
+            return
+        if is_hover_peek_running():
+            self.peek_btn.set_style(
+                bg="#0F2E2A", hover_bg="#3A1A2B", fg="#6EE7B7", hover_fg="#FDA4AF",
+                outline="#1F5148", redraw=False,
+            )
+            self.peek_btn.set_text("👁  Önizləmə Aktivdir")
+        else:
+            self.peek_btn.set_style(
+                bg=BG_ELEV, hover_bg=HOVER_BG, fg=TEXT, hover_fg="#FFFFFF",
+                outline=BORDER, redraw=False,
+            )
+            self.peek_btn.set_text("👁  Qovluq Önizləmə")
+
+    def _toggle_peek(self) -> None:
+        if not IS_WINDOWS or self._busy:
+            return
+        self._busy = True
+        self.root.configure(cursor="watch")
+        was_running = is_hover_peek_running()
+
+        def _worker() -> None:
+            ok, msg = True, ""
+            if was_running:
+                stop_hover_peek(remove_autostart=True)
+            else:
+                ok, msg = ensure_hover_peek_running(register_autostart=True)
+            if not self._closed:
+                self.root.after(0, lambda: _finish(ok, msg))
+
+        def _finish(ok: bool, msg: str) -> None:
+            self._busy = False
+            if self._closed:
+                return
+            self.root.configure(cursor="")
+            if was_running:
+                self._set_status("Qovluq üzərində önizləmə dayandırıldı.", "info")
+            elif ok:
+                self._set_status(
+                    "Qovluq Önizləmə aktivdir! İstənilən qovluğun üzərində ~0.5 saniyə dayanın.",
+                    "success",
+                )
+            else:
+                self._set_status(f"Önizləmə işə düşmədi: {msg}", "error")
+            self._refresh_peek_btn()
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _refresh_ctx_btn(self) -> None:
         if is_context_menu_installed():
