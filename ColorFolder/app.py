@@ -1756,6 +1756,12 @@ class ColorFolderApp:
         if key == self.selected_style:
             return
         self.selected_style = key
+        if IS_WINDOWS:
+            try:
+                from win11_menu import save_active_menu_style
+                save_active_menu_style(key)
+            except Exception:
+                pass
         self._refresh_design()
 
     def _select_badge(self, key: str) -> None:

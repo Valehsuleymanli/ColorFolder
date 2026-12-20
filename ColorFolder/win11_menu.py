@@ -314,25 +314,57 @@ public static class FolderHelper {
             SHChangeNotify(0x00001000, 0x3005, parent, IntPtr.Zero); // SHCNE_UPDATEDIR | SHCNF_FLUSHNOWAIT
     }
 
+    private static string DetectFolderStyle(string folder) {
+        try {
+            foreach (string f in Directory.GetFiles(folder, ".qovluq_rengi_*.ico")) {
+                string name = Path.GetFileNameWithoutExtension(f);
+                if (name.StartsWith(".qovluq_rengi_")) {
+                    string body = name.Substring(".qovluq_rengi_".Length);
+                    string[] parts = body.Split('_');
+                    if (parts.Length >= 2) {
+                        string st = parts[1].ToLowerInvariant();
+                        if (st == "win11" || st == "glossy" || st == "glass" || st == "xp" || st == "flat")
+                            return st;
+                    }
+                }
+            }
+        } catch { }
+        try {
+            string stPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "style.txt");
+            if (File.Exists(stPath)) {
+                string st = File.ReadAllText(stPath, Encoding.UTF8).Trim().ToLowerInvariant();
+                if (st == "win11" || st == "glossy" || st == "glass" || st == "xp" || st == "flat")
+                    return st;
+            }
+        } catch { }
+        return "win11";
+    }
+
     public static void ApplyInstantColor(List<string> folders, string hexCode, string srcIconPath) {
         if (!File.Exists(srcIconPath)) return;
         byte[] rnd = new byte[2];
         using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider()) { rng.GetBytes(rnd); }
         string nonce = BitConverter.ToString(rnd).Replace("-", "").ToLowerInvariant();
         string cleanHex = hexCode.TrimStart('#').ToLowerInvariant();
+        string iconsDir = Path.GetDirectoryName(srcIconPath) ?? "";
 
         foreach (string raw in folders) {
             try {
                 string folder = Path.GetFullPath(raw);
                 if (!Directory.Exists(folder) || IsDriveRoot(folder)) continue;
 
+                // Qovluğun mövcud üslubunu (və ya tətbiqdə seçilmiş son üslubu) qoru!
+                string effectiveStyle = DetectFolderStyle(folder);
+                string styledSrc = Path.Combine(iconsDir, "color_" + effectiveStyle + "_" + cleanHex + ".ico");
+                string actualSrc = File.Exists(styledSrc) ? styledSrc : srcIconPath;
+
                 string iniPath = Path.Combine(folder, "desktop.ini");
                 EnsureUnicodeIni(iniPath);
 
                 // 1. Əvvəlcə yeni ikonu yaz (köhnəsini HƏLƏ silmə!)
-                string icoName = ".qovluq_rengi_" + cleanHex + "_win11_none_" + nonce + ".ico";
+                string icoName = ".qovluq_rengi_" + cleanHex + "_" + effectiveStyle + "_none_" + nonce + ".ico";
                 string destIco = Path.Combine(folder, icoName);
-                File.Copy(srcIconPath, destIco, true);
+                File.Copy(actualSrc, destIco, true);
                 SetFileAttributesW(destIco, ATTR_HIDDEN | ATTR_SYSTEM);
 
                 // 2. Rəsmi SHGetSetFolderCustomSettings API-si ilə yenilə (Windows 11 ikon keşini yalnız bu qovluq üçün yeniləyir!)
@@ -945,8 +977,20 @@ def _find_csc() -> str:
     raise FileNotFoundError(".NET Framework C# kompilyatoru (csc.exe) tapılmadı.")
 
 
+def save_active_menu_style(style: str) -> None:
+    """Tətbiqdə seçilmiş üslubu sağ klik menyusu üçün yadda saxlayır."""
+    if style not in ("win11", "glossy", "glass", "xp", "flat"):
+        return
+    try:
+        st_path = os.path.join(get_win11_menu_dir(), "style.txt")
+        with open(st_path, "w", encoding="utf-8") as f:
+            f.write(style)
+    except OSError:
+        pass
+
+
 def _ensure_submenu_color_icons(menu_dir: str) -> None:
-    """Alt-menyuda hər rəngin qarşısında görünən və dərhal kopyalanan 3D qovluq ikonlarını hazırlayır."""
+    """Alt-menyuda hər rəngin qarşısında görünən və bütün 5 üslubda dərhal kopyalanan ikonları hazırlayır."""
     icons_dir = os.path.join(menu_dir, "icons")
     os.makedirs(icons_dir, exist_ok=True)
 
@@ -954,6 +998,10 @@ def _ensure_submenu_color_icons(menu_dir: str) -> None:
         p = os.path.join(icons_dir, f"color_{slug}.ico")
         if not os.path.exists(p):
             save_folder_ico(p, hex_color=hx, style="win11", badge="none")
+        for st in ("win11", "glossy", "glass", "xp", "flat"):
+            sp = os.path.join(icons_dir, f"color_{st}_{slug}.ico")
+            if not os.path.exists(sp):
+                save_folder_ico(sp, hex_color=hx, style=st, badge="none")
 
     def_ico = os.path.join(icons_dir, "default_yellow.ico")
     if not os.path.exists(def_ico):
