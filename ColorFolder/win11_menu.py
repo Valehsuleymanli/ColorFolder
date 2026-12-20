@@ -367,15 +367,17 @@ public static class FolderHelper {
                 File.Copy(actualSrc, destIco, true);
                 SetFileAttributesW(destIco, ATTR_HIDDEN | ATTR_SYSTEM);
 
-                // 2. Rəsmi SHGetSetFolderCustomSettings API-si ilə yenilə (Windows 11 ikon keşini yalnız bu qovluq üçün yeniləyir!)
+                // 2. Rəsmi SHGetSetFolderCustomSettings API-si ilə '.\<fayl>' formatında yenilə:
+                //    həm qovluq adı dəyişəndə rəng qalır, həm də Windows 11 keşini dərhal yeniləyir!
+                string icoRel = @".\" + icoName;
                 SHFOLDERCUSTOMSETTINGS fcs = new SHFOLDERCUSTOMSETTINGS();
                 fcs.dwSize = (uint)Marshal.SizeOf(typeof(SHFOLDERCUSTOMSETTINGS));
                 fcs.dwMask = 0x00000010; // FCSM_ICONFILE
-                fcs.pszIconFile = destIco;
+                fcs.pszIconFile = icoRel;
                 fcs.cchIconFile = 0;
                 fcs.iIconIndex = 0;
                 int hr = SHGetSetFolderCustomSettings(ref fcs, folder, 0x00000002); // FCS_FORCEWRITE
-                if (hr != 0) FallbackWriteDesktopIni(iniPath, destIco);
+                if (hr != 0) FallbackWriteDesktopIni(iniPath, icoRel);
 
                 // 3. Atributları bərkit
                 if (File.Exists(iniPath))

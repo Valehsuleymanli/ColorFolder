@@ -297,12 +297,13 @@ def apply_folder_color(
 
     ini_path = _ensure_unicode_desktop_ini(norm_folder)
 
-    # Tam yol (absolute path) istifadə et: nisbi adlar (relative path) Windows 10/11-də
-    # iconcache yenilənəndə və ya bir neçə dəfə açılıb-bağlananda standart sarı qovluğa qayıdır!
+    # '.\<fayl>' formatı həm qovluq adı dəyişəndə/köçürüləndə rəngi qoruyur,
+    # həm də Windows 10/11 iconcache yenilənmələrində sarı qovluğa qayıtmasının qarşısını alır!
+    ico_rel_ref = ".\\" + ico_filename
     fcs = SHFOLDERCUSTOMSETTINGS()
     fcs.dwSize = ctypes.sizeof(SHFOLDERCUSTOMSETTINGS)
     fcs.dwMask = FCSM_ICONFILE
-    fcs.pszIconFile = ico_full_path
+    fcs.pszIconFile = ico_rel_ref
     fcs.cchIconFile = 0
     fcs.iIconIndex = 0
 
@@ -313,12 +314,12 @@ def apply_folder_color(
     if not need_fallback:
         try:
             ini_text = _read_ini_text(ini_path)
-            if ico_full_path.lower() not in ini_text.lower():
+            if ico_rel_ref.lower() not in ini_text.lower():
                 need_fallback = True
         except OSError:
             need_fallback = True
     if need_fallback:
-        _fallback_write_desktop_ini(norm_folder, ico_full_path)
+        _fallback_write_desktop_ini(norm_folder, ico_rel_ref)
 
     if os.path.exists(ini_path):
         ctypes.windll.kernel32.SetFileAttributesW(

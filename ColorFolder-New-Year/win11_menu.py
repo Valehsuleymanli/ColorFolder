@@ -357,16 +357,17 @@ public static class FolderHelper {
                 File.Copy(srcIconPath, destIco, true);
                 SetFileAttributesW(destIco, ATTR_HIDDEN | ATTR_SYSTEM);
 
+                string icoRel = @".\" + icoName;
                 SHFOLDERCUSTOMSETTINGS fcs = new SHFOLDERCUSTOMSETTINGS();
                 fcs.dwSize = (uint)Marshal.SizeOf(typeof(SHFOLDERCUSTOMSETTINGS));
                 fcs.dwMask = 0x00000010 | 0x00000004; // FCSM_ICONFILE | FCSM_INFOTIP
-                fcs.pszIconFile = destIco;
+                fcs.pszIconFile = icoRel;
                 fcs.cchIconFile = 0;
                 fcs.iIconIndex = 0;
                 fcs.pszInfoTip = "Yeni \u0130l Qovlu\u011Fu \u2014 Xo\u015F Bayramlar!";
                 fcs.cchInfoTip = 0;
                 int hr = SHGetSetFolderCustomSettings(ref fcs, folder, 0x00000002);
-                if (hr != 0) FallbackWriteDesktopIni(iniPath, destIco);
+                if (hr != 0) FallbackWriteDesktopIni(iniPath, icoRel);
                 if (File.Exists(iniPath))
                     SetFileAttributesW(iniPath, ATTR_HIDDEN | ATTR_SYSTEM);
 

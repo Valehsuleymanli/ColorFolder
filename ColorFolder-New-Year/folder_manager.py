@@ -227,10 +227,11 @@ def apply_folder_color(
 
     ini_path = _ensure_unicode_desktop_ini(norm_folder)
 
+    ico_rel_ref = ".\\" + ico_filename
     fcs = SHFOLDERCUSTOMSETTINGS()
     fcs.dwSize = ctypes.sizeof(SHFOLDERCUSTOMSETTINGS)
     fcs.dwMask = FCSM_ICONFILE | FCSM_INFOTIP
-    fcs.pszIconFile = ico_full_path
+    fcs.pszIconFile = ico_rel_ref
     fcs.cchIconFile = 0
     fcs.iIconIndex = 0
     fcs.pszInfoTip = "Yeni İl Qovluğu — Xoş Bayramlar!" if style == "newyear" else None
@@ -242,12 +243,12 @@ def apply_folder_color(
     need_fallback = hr != 0 or not os.path.exists(ini_path)
     if not need_fallback:
         try:
-            if ico_full_path.lower() not in _read_ini_text(ini_path).lower():
+            if ico_rel_ref.lower() not in _read_ini_text(ini_path).lower():
                 need_fallback = True
         except OSError:
             need_fallback = True
     if need_fallback:
-        _fallback_write_desktop_ini(norm_folder, ico_full_path)
+        _fallback_write_desktop_ini(norm_folder, ico_rel_ref)
 
     if style == "newyear" and start_watcher:
         ensure_newyear_watcher_running(register_autostart=True)
