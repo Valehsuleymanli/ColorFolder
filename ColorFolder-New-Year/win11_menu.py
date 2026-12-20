@@ -310,14 +310,7 @@ public static class FolderHelper {
     }
 
     private static void NotifyFolder(string folder) {
-        string iniPath = Path.Combine(folder, "desktop.ini");
-        if (File.Exists(iniPath))
-            SHChangeNotify(0x00000800, 0x1005, iniPath, IntPtr.Zero); // SHCNE_ATTRIBUTES | SHCNF_FLUSH
-        SHChangeNotify(0x00000800, 0x1005, folder, IntPtr.Zero);      // SHCNE_ATTRIBUTES on folder
-        SHChangeNotify(0x00002000, 0x1005, folder, IntPtr.Zero);      // SHCNE_UPDATEITEM | SHCNF_FLUSH
-        string parent = Path.GetDirectoryName(folder);
-        if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
-            SHChangeNotify(0x00001000, 0x3005, parent, IntPtr.Zero);  // SHCNE_UPDATEDIR | SHCNF_FLUSHNOWAIT
+        SHChangeNotify(0x00002000, 0x1005, folder, IntPtr.Zero); // SHCNE_UPDATEITEM | SHCNF_PATHW | SHCNF_FLUSH
     }
 
     public static void EnsureNewYearWatcher() {
@@ -354,29 +347,19 @@ public static class FolderHelper {
                 if (!Directory.Exists(folder) || IsDriveRoot(folder)) continue;
 
                 string iniPath = Path.Combine(folder, "desktop.ini");
-                EnsureUnicodeIni(iniPath);
 
                 string icoName = ".qovluq_rengi_" + cleanHex + "_newyear_none_" + nonce + ".ico";
                 string destIco = Path.Combine(folder, icoName);
                 File.Copy(srcIconPath, destIco, true);
                 SetFileAttributesW(destIco, ATTR_HIDDEN | ATTR_SYSTEM);
 
-                SHFOLDERCUSTOMSETTINGS fcs = new SHFOLDERCUSTOMSETTINGS();
-                fcs.dwSize = (uint)Marshal.SizeOf(typeof(SHFOLDERCUSTOMSETTINGS));
-                fcs.dwMask = 0x00000010 | 0x00000004; // FCSM_ICONFILE | FCSM_INFOTIP
-                fcs.pszIconFile = destIco;
-                fcs.cchIconFile = 0;
-                fcs.iIconIndex = 0;
-                fcs.pszInfoTip = "Yeni \u0130l Qovlu\u011Fu \u2014 Xo\u015F Bayramlar!";
-                fcs.cchInfoTip = 0;
-                int hr = SHGetSetFolderCustomSettings(ref fcs, folder, 0x00000002);
-                if (hr != 0) FallbackWriteDesktopIni(iniPath, destIco);
-                if (File.Exists(iniPath))
-                    SetFileAttributesW(iniPath, ATTR_HIDDEN | ATTR_SYSTEM);
-                try { PathMakeSystemFolderW(folder); } catch { }
+                FallbackWriteDesktopIni(iniPath, destIco);
+                SetFileAttributesW(iniPath, ATTR_HIDDEN | ATTR_SYSTEM);
+
                 uint dirAttr = GetFileAttributesW(folder);
-                if (dirAttr != INVALID_ATTR)
+                if (dirAttr != INVALID_ATTR && (dirAttr & ATTR_READONLY) == 0) {
                     SetFileAttributesW(folder, dirAttr | ATTR_READONLY);
+                }
 
                 ClearOldIcons(folder, icoName);
                 NotifyFolder(folder);
