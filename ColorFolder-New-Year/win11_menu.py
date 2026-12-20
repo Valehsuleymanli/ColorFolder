@@ -926,6 +926,8 @@ def write_win11_target_config(app_script_path: str) -> None:
     cfg_path = os.path.join(menu_dir, "target.txt")
     if getattr(sys, "frozen", False):
         lines = [os.path.abspath(sys.executable)]
+    elif app_script_path and app_script_path.lower().endswith(".exe"):
+        lines = [os.path.abspath(app_script_path)]
     else:
         py_exe = sys.executable
         pyw_exe = os.path.join(os.path.dirname(py_exe), "pythonw.exe")
