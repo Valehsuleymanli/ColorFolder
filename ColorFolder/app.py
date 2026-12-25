@@ -1,5 +1,5 @@
 """
-ColorFolder (v2.5) — Müasir və ultra-sürətli Windows 10/11 & Linux masaüstü tətbiqi.
+ColorFolder (v2.7) — Müasir və ultra-sürətli Windows 10/11 & Linux masaüstü tətbiqi.
 Qovluqlara fərdi rəng, 3D üslub və nişan vermək üçün tam həll.
 """
 
@@ -68,7 +68,7 @@ if IS_WINDOWS:
         stop_hover_peek,
     )
 
-APP_VERSION = "2.5"
+APP_VERSION = "2.7"
 
 # ------------------------------------------------------------------ #
 #  Dizayn sistemi
