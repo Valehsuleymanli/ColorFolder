@@ -1,7 +1,8 @@
 """
 ColorFolder — Qovluq Üzərində Gözlədikdə Balaca Önizləmə Pəncərəsi (Hover Peek).
 Masaüstü və File Explorer-də istənilən qovluğun üzərində ~0.5 saniyə dayandıqda,
-həmin qovluğun içindəki fayl və alt-qovluqları göstərən yüngül tünd pəncərə açılır;
+həmin qovluğun içindəki fayl və alt-qovluqları göstərən yüngül pəncərə açılır
+(başlığı qovluğun öz rəngindədir, açıq/tünd mövzunu Windows-dan götürür);
 istənilən fayla tək kliklə birbaşa açmaq mümkündür.
 """
 
@@ -128,6 +129,8 @@ public static class Native {
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SHGetFileInfoW(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr LoadImageW(IntPtr hInst, string name, uint type, int cx, int cy, uint load);
     [DllImport("oleacc.dll")]
     public static extern int AccessibleObjectFromPoint(long pt, [MarshalAs(UnmanagedType.Interface)] out IAcc ppacc, out object pvarChild);
     [DllImport("dwmapi.dll")]
@@ -165,12 +168,12 @@ public static class Native {
         }
     }
 
-    public static bool EnableFluentWindowChrome(IntPtr hwnd, Color borderCol) {
+    public static bool EnableFluentWindowChrome(IntPtr hwnd, Color borderCol, bool isDark) {
         bool roundedOk = false;
         try {
             int pref = 2; // DWMWCP_ROUND
             roundedOk = (DwmSetWindowAttribute(hwnd, 33, ref pref, sizeof(int)) == 0);
-            int dark = 1;
+            int dark = isDark ? 1 : 0;
             DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
             int colorRef = borderCol.R | (borderCol.G << 8) | (borderCol.B << 16);
             DwmSetWindowAttribute(hwnd, 34, ref colorRef, sizeof(int)); // DWMWA_BORDER_COLOR
@@ -353,15 +356,74 @@ public class PeekPopupForm : Form {
     private Rectangle _listAreaRect;
     private int _rowH;
     private int _rowStep;
+    private int _headerH;
+    private int _heroSize;
 
-    private static readonly Color BgApp = Color.FromArgb(13, 18, 34);
-    private static readonly Color BgRowHover = Color.FromArgb(26, 37, 66);
-    private static readonly Color BgPill = Color.FromArgb(22, 32, 58);
-    private static readonly Color BorderDark = Color.FromArgb(46, 61, 98);
-    private static readonly Color TextPrimary = Color.FromArgb(244, 247, 252);
-    private static readonly Color TextSecondary = Color.FromArgb(156, 172, 201);
-    private static readonly Color TextMuted = Color.FromArgb(108, 124, 152);
-    private static readonly Color DefaultAccent = Color.FromArgb(99, 102, 241);
+    // Rəng tokenləri app.py-dakı THEMES ilə eynidir
+    private bool _dark;
+    private Color _sheet, _ctrl, _hover, _line, _ink, _graphite, _field;
+    private static readonly Color DefaultAccent = Color.FromArgb(250, 204, 21);
+
+    private static bool SystemPrefersDark() {
+        try {
+            object v = Microsoft.Win32.Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
+            return v is int && (int)v == 0;
+        } catch { return false; }
+    }
+
+    private void ApplyTheme(bool dark) {
+        _dark = dark;
+        _sheet = ColorTranslator.FromHtml(dark ? "#293034" : "#FAFBFB");
+        _ctrl = ColorTranslator.FromHtml(dark ? "#353E43" : "#FFFFFF");
+        _hover = ColorTranslator.FromHtml(dark ? "#3C474D" : "#E6EAEC");
+        _line = ColorTranslator.FromHtml(dark ? "#465157" : "#C5CDD1");
+        _ink = ColorTranslator.FromHtml(dark ? "#EFF2F3" : "#1A2124");
+        _graphite = ColorTranslator.FromHtml(dark ? "#A9B4B9" : "#536067");
+        BackColor = _sheet;
+    }
+
+    private static Color Mix(Color a, Color b, float t) {
+        return Color.FromArgb(
+            (int)Math.Round(a.R * t + b.R * (1 - t)),
+            (int)Math.Round(a.G * t + b.G * (1 - t)),
+            (int)Math.Round(a.B * t + b.B * (1 - t)));
+    }
+
+    private static double Lin(int c) {
+        double v = c / 255.0;
+        return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
+    }
+
+    // Ağ mətn 3:1 kontrast verirsə ağ, əks halda tünd
+    private static Color TextOn(Color bg) {
+        double lum = 0.2126 * Lin(bg.R) + 0.7152 * Lin(bg.G) + 0.0722 * Lin(bg.B);
+        return 1.05 / (lum + 0.05) >= 3.0 ? Color.White : Color.FromArgb(18, 24, 26);
+    }
+
+    // Ölçü pikseldədir: monitorlar fərqli DPI-də olsa da mətn çərçivəyə uyğun qalır
+    private Font UiFont(string family, float size) {
+        return new Font(family, size * _scale, FontStyle.Regular, GraphicsUnit.Pixel);
+    }
+
+    private static string FirstFont(params string[] names) {
+        foreach (string n in names) {
+            try { using (FontFamily f = new FontFamily(n)) { return n; } } catch { }
+        }
+        return "Segoe UI";
+    }
+    private static readonly string HeadFont = FirstFont("Bahnschrift SemiBold", "Segoe UI Semibold");
+
+    private void DrawChevron(Graphics g, Rectangle r, int dir, Color col) {
+        float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, u = 4f * _scale;
+        using (Pen pen = new Pen(col, 1.6f * _scale)) {
+            pen.StartCap = pen.EndCap = LineCap.Round;
+            pen.LineJoin = LineJoin.Round;
+            g.DrawLines(pen, new PointF[] {
+                new PointF(cx - dir * u / 2, cy - u), new PointF(cx + dir * u / 2, cy), new PointF(cx - dir * u / 2, cy + u)
+            });
+        }
+    }
 
     private int S(float v) { return Math.Max(1, (int)Math.Round(v * _scale)); }
 
@@ -369,7 +431,7 @@ public class PeekPopupForm : Form {
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        BackColor = BgApp;
+        ApplyTheme(SystemPrefersDark());
         DoubleBuffered = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         Size = new Size(332, 220);
@@ -387,7 +449,7 @@ public class PeekPopupForm : Form {
 
     protected override void OnHandleCreated(EventArgs e) {
         base.OnHandleCreated(e);
-        _dwmRounded = Native.EnableFluentWindowChrome(this.Handle, BorderDark);
+        _dwmRounded = Native.EnableFluentWindowChrome(this.Handle, _line, _dark);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e) {
@@ -407,26 +469,28 @@ public class PeekPopupForm : Form {
         return gp;
     }
 
-    private static Color DetectFolderAccent(string folderPath) {
+    private static string FindFolderIco(string folderPath) {
         try {
             string[] icos = Directory.GetFiles(folderPath, ".qovluq_rengi_*.ico");
-            if (icos != null && icos.Length > 0) {
-                string fn = Path.GetFileName(icos[0]);
-                const string pfx = ".qovluq_rengi_";
-                if (fn.StartsWith(pfx) && fn.Length >= pfx.Length + 6) {
-                    int rgb = Convert.ToInt32(fn.Substring(pfx.Length, 6), 16);
-                    int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
-                    double lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
-                    if (lum < 0.24) {
-                        r = Math.Min(255, r + 80);
-                        g = Math.Min(255, g + 92);
-                        b = Math.Min(255, b + 125);
-                    }
-                    return Color.FromArgb(r, g, b);
-                }
-            }
+            if (icos.Length > 0) return icos[0];
+        } catch { }
+        return null;
+    }
+
+    private static Color AccentFromIco(string ico) {
+        try {
+            const string pfx = ".qovluq_rengi_";
+            string fn = Path.GetFileName(ico);
+            if (fn.Length >= pfx.Length + 6)
+                return Color.FromArgb(255, Color.FromArgb(Convert.ToInt32(fn.Substring(pfx.Length, 6), 16)));
         } catch { }
         return DefaultAccent;
+    }
+
+    // Rənglənmiş qovluğun .ico faylı dəqiq ölçüdə yüklənir ki, ikon bulanıq olmasın
+    private static IntPtr LoadIco(string ico, int size) {
+        if (ico == null) return IntPtr.Zero;
+        try { return Native.LoadImageW(IntPtr.Zero, ico, 1, size, size, 0x10); } catch { return IntPtr.Zero; }
     }
 
     private static string FormatSize(long bytes) {
@@ -476,20 +540,24 @@ public class PeekPopupForm : Form {
         _scrollOffset = 0;
         ClearData();
 
-        _accent = DetectFolderAccent(folderPath);
-        Color tintedBorder = Color.FromArgb(
-            (BorderDark.R * 2 + _accent.R) / 3,
-            (BorderDark.G * 2 + _accent.G) / 3,
-            (BorderDark.B * 2 + _accent.B) / 3
-        );
-        _dwmRounded = Native.EnableFluentWindowChrome(this.Handle, tintedBorder);
+        ApplyTheme(SystemPrefersDark());
+        string ownIco = FindFolderIco(folderPath);
+        _accent = ownIco != null ? AccentFromIco(ownIco) : DefaultAccent;
+        _field = Mix(_accent, _sheet, _dark ? 0.30f : 0.26f);
+        _dwmRounded = Native.EnableFluentWindowChrome(this.Handle, _line, _dark);
 
-        _folderHeroHIcon = Native.GetShellIconHandle(folderPath, true);
+        _heroSize = S(44);
+        _folderHeroHIcon = LoadIco(ownIco, _heroSize);
+        if (_folderHeroHIcon == IntPtr.Zero) {
+            _heroSize = S(32);
+            _folderHeroHIcon = Native.GetShellIconHandle(folderPath, true);
+        }
         _folderTitle = Path.GetFileName(folderPath.TrimEnd('\\'));
         if (string.IsNullOrEmpty(_folderTitle)) _folderTitle = folderPath;
 
         List<DirectoryInfo> dirs = new List<DirectoryInfo>();
         List<FileInfo> files = new List<FileInfo>();
+        bool unreadable = false;
         try {
             DirectoryInfo di = new DirectoryInfo(folderPath);
             foreach (FileSystemInfo fsi in di.GetFileSystemInfos()) {
@@ -503,18 +571,20 @@ public class PeekPopupForm : Form {
                     else if (fsi is FileInfo) files.Add((FileInfo)fsi);
                 } catch { }
             }
-        } catch { }
+        } catch { unreadable = true; }
 
         dirs.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
         files.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
 
-        if (dirs.Count == 0 && files.Count == 0) {
+        if (unreadable) {
+            _subtitleText = "Bu qovlu\u011Fu oxumaq olmur";
+        } else if (dirs.Count == 0 && files.Count == 0) {
             _subtitleText = "Bo\u015F qovluq";
         } else {
             List<string> parts = new List<string>();
             if (dirs.Count > 0) parts.Add(dirs.Count + " qovluq");
             if (files.Count > 0) parts.Add(files.Count + " fayl");
-            _subtitleText = string.Join("  \u00B7  ", parts.ToArray());
+            _subtitleText = string.Join(", ", parts.ToArray());
         }
 
         const int MAX_ITEMS = 60;
@@ -522,12 +592,14 @@ public class PeekPopupForm : Form {
         bool useLargeItemIcons = (_scale > 1.15f);
         foreach (DirectoryInfo d in dirs) {
             if (count >= MAX_ITEMS) break;
+            IntPtr sub = LoadIco(FindFolderIco(d.FullName), S(16));
+            if (sub == IntPtr.Zero) sub = Native.GetShellIconHandle(d.FullName, useLargeItemIcons);
             _items.Add(new EntryItem {
                 Name = d.Name,
                 FullPath = d.FullName,
                 IsFolder = true,
-                MetaText = "\u203A",
-                HIcon = Native.GetShellIconHandle(d.FullName, useLargeItemIcons)
+                MetaText = "",
+                HIcon = sub
             });
             count++;
         }
@@ -545,24 +617,23 @@ public class PeekPopupForm : Form {
             count++;
         }
 
-        int popupW = S(332);
-        int headerH = S(66);
-        int bottomPad = S(10);
-        _rowH = S(36);
-        _rowStep = S(39);
+        int popupW = S(320);
+        _headerH = S(72);
+        _rowH = S(32);
+        _rowStep = S(33);
 
-        int totalRowsH = (_items.Count == 0) ? S(72) : (_items.Count * _rowStep);
-        int maxListH = S(280);
-        int listH = Math.Min(maxListH, totalRowsH);
+        // Boş qovluqda yalnız başlıq qalır
+        int totalRowsH = _items.Count * _rowStep;
+        int listH = Math.Min(_rowStep * 8, totalRowsH);
         _maxScroll = Math.Max(0, totalRowsH - listH);
 
-        int popupH = headerH + S(8) + listH + bottomPad;
-        _listAreaRect = new Rectangle(S(10), headerH + S(6), popupW - S(20), listH);
+        int popupH = _headerH + (listH > 0 ? listH + S(16) : 0);
+        _listAreaRect = new Rectangle(S(8), _headerH + S(8), popupW - S(16), listH);
 
-        int btnW = S(60), btnH = S(30);
-        _openBtnRect = new Rectangle(popupW - btnW - S(14), (headerH - btnH) / 2, btnW, btnH);
+        int btnW = S(48), btnH = S(30);
+        _openBtnRect = new Rectangle(popupW - btnW - S(14), (_headerH - btnH) / 2, btnW, btnH);
         _backBtnRect = (_navStack.Count > 0)
-            ? new Rectangle(S(12), (headerH - S(30)) / 2, S(28), S(30))
+            ? new Rectangle(S(10), (_headerH - S(30)) / 2, S(26), S(30))
             : Rectangle.Empty;
 
         Size = new Size(popupW, popupH);
@@ -594,202 +665,111 @@ public class PeekPopupForm : Form {
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        g.Clear(_sheet);
 
-        int w = Width, h = Height;
-        int headerH = S(66);
+        using (StringFormat center = new StringFormat(StringFormatFlags.NoWrap))
+        using (StringFormat left = new StringFormat(StringFormatFlags.NoWrap))
+        using (StringFormat right = new StringFormat(StringFormatFlags.NoWrap)) {
+            center.Alignment = StringAlignment.Center;
+            right.Alignment = StringAlignment.Far;
+            center.LineAlignment = left.LineAlignment = right.LineAlignment = StringAlignment.Center;
+            left.Trimming = StringTrimming.EllipsisCharacter;
 
-        g.Clear(BgApp);
-
-        // 1. Yuxarı Başlıq Qradienti + Qovluq Rəngində Parıltı
-        Rectangle hdrRect = new Rectangle(0, 0, w, headerH);
-        using (LinearGradientBrush hdrGrad = new LinearGradientBrush(
-            hdrRect,
-            Color.FromArgb(46, _accent),
-            Color.FromArgb(4, _accent),
-            LinearGradientMode.Vertical)) {
-            g.FillRectangle(hdrGrad, hdrRect);
+            PaintHeader(g, left, center);
+            if (_items.Count > 0) PaintList(g, left, right);
         }
-        using (Pen topAccentLine = new Pen(Color.FromArgb(170, _accent), Math.Max(1.5f, 2f * _scale))) {
-            g.DrawLine(topAccentLine, S(18), 1, w - S(18), 1);
-        }
-
-        StringFormat centerFmt = new StringFormat {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center,
-            FormatFlags = StringFormatFlags.NoWrap
-        };
-        StringFormat leftEllipsis = new StringFormat {
-            Alignment = StringAlignment.Near,
-            LineAlignment = StringAlignment.Center,
-            Trimming = StringTrimming.EllipsisCharacter,
-            FormatFlags = StringFormatFlags.NoWrap
-        };
-        StringFormat rightFmt = new StringFormat {
-            Alignment = StringAlignment.Far,
-            LineAlignment = StringAlignment.Center,
-            FormatFlags = StringFormatFlags.NoWrap
-        };
-
-        int leftX = S(14);
-        if (!_backBtnRect.IsEmpty) {
-            using (GraphicsPath bp = RoundRect(_backBtnRect, S(8)))
-            using (SolidBrush bb = new SolidBrush(_hoverBackBtn ? Color.FromArgb(75, _accent) : BgPill))
-            using (Pen bpen = new Pen(Color.FromArgb(_hoverBackBtn ? 180 : 75, _accent), 1f)) {
-                g.FillPath(bb, bp);
-                g.DrawPath(bpen, bp);
-            }
-            using (Font bf = new Font("Segoe UI Semibold", 11.5f, FontStyle.Bold))
-            using (SolidBrush tf = new SolidBrush(TextPrimary)) {
-                g.DrawString("\u2039", bf, tf, _backBtnRect, centerFmt);
-            }
-            leftX = _backBtnRect.Right + S(8);
-        }
-
-        // Qovluğun öz 32-bit 3D ikonu (DrawIconEx — ləkəsiz şəffaf alfa!)
-        int icoBox = S(42);
-        Rectangle icoBoxRect = new Rectangle(leftX, (headerH - icoBox) / 2, icoBox, icoBox);
-        using (GraphicsPath ip = RoundRect(icoBoxRect, S(11)))
-        using (SolidBrush ib = new SolidBrush(Color.FromArgb(32, _accent)))
-        using (Pen ipen = new Pen(Color.FromArgb(85, _accent), 1f)) {
-            g.FillPath(ib, ip);
-            g.DrawPath(ipen, ip);
-        }
-        if (_folderHeroHIcon != IntPtr.Zero) {
-            int isz = S(28);
-            Native.DrawAlphaIcon(g, _folderHeroHIcon, icoBoxRect.X + (icoBox - isz) / 2, icoBoxRect.Y + (icoBox - isz) / 2, isz);
-        }
-
-        // Başlıq və say mətni
-        int textLeft = icoBoxRect.Right + S(11);
-        int textMaxW = Math.Max(S(60), _openBtnRect.Left - textLeft - S(8));
-        using (Font titleFont = new Font("Segoe UI Semibold", 10.2f, FontStyle.Bold))
-        using (Font subFont = new Font("Segoe UI", 8.2f))
-        using (SolidBrush tb1 = new SolidBrush(TextPrimary))
-        using (SolidBrush tb2 = new SolidBrush(TextSecondary)) {
-            g.DrawString(_folderTitle, titleFont, tb1, new RectangleF(textLeft, S(12), textMaxW, S(22)), leftEllipsis);
-            g.DrawString(_subtitleText, subFont, tb2, new RectangleF(textLeft, S(34), textMaxW, S(19)), leftEllipsis);
-        }
-
-        // "Aç ↗" həb (pill) düyməsi
-        using (GraphicsPath op = RoundRect(_openBtnRect, S(9))) {
-            Color c1 = _hoverOpenBtn ? _accent : Color.FromArgb(46, _accent);
-            Color c2 = _hoverOpenBtn
-                ? Color.FromArgb(Math.Max(0, _accent.R - 22), Math.Max(0, _accent.G - 22), Math.Min(255, _accent.B + 16))
-                : BgPill;
-            using (LinearGradientBrush ob = new LinearGradientBrush(_openBtnRect, c1, c2, LinearGradientMode.Horizontal)) {
-                g.FillPath(ob, op);
-            }
-            using (Pen openPen = new Pen(Color.FromArgb(_hoverOpenBtn ? 235 : 120, _accent), 1f)) {
-                g.DrawPath(openPen, op);
-            }
-        }
-        using (Font of = new Font("Segoe UI Semibold", 8.6f, FontStyle.Bold))
-        using (SolidBrush obText = new SolidBrush(_hoverOpenBtn ? Color.White : Color.FromArgb(230, 236, 255))) {
-            g.DrawString("A\u00E7 \u2197", of, obText, _openBtnRect, centerFmt);
-        }
-
-        // Ayırıcı incə xətt
-        using (Pen sepPen = new Pen(Color.FromArgb(42, 148, 163, 192), 1f)) {
-            g.DrawLine(sepPen, S(14), headerH, w - S(14), headerH);
-        }
-
-        // 2. Siyahı Sahəsi
-        GraphicsState st = g.Save();
-        g.SetClip(_listAreaRect);
-
-        if (_items.Count == 0) {
-            using (Font ef = new Font("Segoe UI", 9.2f))
-            using (SolidBrush eb = new SolidBrush(TextMuted)) {
-                g.DrawString("Bu qovluq hazırda bo\u015Fdur", ef, eb, _listAreaRect, centerFmt);
-            }
-        } else {
-            using (Font rowFont = new Font("Segoe UI", 9.1f))
-            using (Font rowBold = new Font("Segoe UI Semibold", 9.1f, FontStyle.Bold))
-            using (Font metaFont = new Font("Segoe UI", 7.8f))
-            using (Font arrowFont = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold))
-            using (SolidBrush brWhite = new SolidBrush(Color.White))
-            using (SolidBrush brPrimary = new SolidBrush(TextPrimary))
-            using (SolidBrush brFolder = new SolidBrush(Color.FromArgb(228, 235, 248)))
-            using (SolidBrush brSec = new SolidBrush(TextSecondary))
-            using (SolidBrush brMut = new SolidBrush(TextMuted)) {
-                int rightMargin = (_maxScroll > 0) ? S(11) : S(2);
-                int rowW = _listAreaRect.Width - rightMargin;
-
-                for (int i = 0; i < _items.Count; i++) {
-                    int ry = _listAreaRect.Top + i * _rowStep - _scrollOffset;
-                    if (ry + _rowH < _listAreaRect.Top - 2 || ry > _listAreaRect.Bottom + 2)
-                        continue;
-
-                    EntryItem item = _items[i];
-                    Rectangle rowRect = new Rectangle(_listAreaRect.Left, ry, rowW, _rowH);
-                    bool isHov = (i == _hoverRow);
-
-                    if (isHov) {
-                        using (GraphicsPath rp = RoundRect(rowRect, S(9)))
-                        using (SolidBrush rb = new SolidBrush(BgRowHover))
-                        using (Pen rpen = new Pen(Color.FromArgb(90, _accent), 1f)) {
-                            g.FillPath(rb, rp);
-                            g.DrawPath(rpen, rp);
-                        }
-                        Rectangle barRect = new Rectangle(rowRect.X + S(4), rowRect.Y + S(8), S(3), rowRect.Height - S(16));
-                        using (GraphicsPath barP = RoundRect(barRect, S(2)))
-                        using (SolidBrush barB = new SolidBrush(_accent)) {
-                            g.FillPath(barB, barP);
-                        }
-                    }
-
-                    int icoSz = S(20);
-                    int ix = rowRect.X + S(12);
-                    int iy = rowRect.Y + (_rowH - icoSz) / 2;
-                    if (item.HIcon != IntPtr.Zero) {
-                        Native.DrawAlphaIcon(g, item.HIcon, ix, iy, icoSz);
-                    }
-
-                    int metaW = item.IsFolder ? S(26) : S(58);
-                    Rectangle metaRect = new Rectangle(rowRect.Right - metaW - S(6), rowRect.Y + S(5), metaW, _rowH - S(10));
-
-                    if (item.IsFolder) {
-                        bool drillHov = isHov && _hoverRowDrill;
-                        using (GraphicsPath dp = RoundRect(metaRect, S(7)))
-                        using (SolidBrush db = new SolidBrush(drillHov ? _accent : Color.FromArgb(isHov ? 52 : 24, 148, 163, 192))) {
-                            g.FillPath(db, dp);
-                        }
-                        g.DrawString("\u203A", arrowFont, drillHov ? brWhite : brSec, metaRect, centerFmt);
-                    } else if (!string.IsNullOrEmpty(item.MetaText)) {
-                        g.DrawString(item.MetaText, metaFont, isHov ? brSec : brMut, metaRect, rightFmt);
-                    }
-
-                    int nameLeft = ix + icoSz + S(10);
-                    int nameW = Math.Max(S(40), metaRect.Left - nameLeft - S(6));
-                    RectangleF nameRect = new RectangleF(nameLeft, rowRect.Y, nameW, _rowH);
-                    SolidBrush nameBr = isHov ? brWhite : (item.IsFolder ? brFolder : brPrimary);
-                    g.DrawString(item.Name, item.IsFolder ? rowBold : rowFont, nameBr, nameRect, leftEllipsis);
-                }
-            }
-
-            if (_maxScroll > 0) {
-                int trackH = _listAreaRect.Height - S(4);
-                int totalH = trackH + _maxScroll;
-                int thumbH = Math.Max(S(24), (int)((float)trackH * trackH / totalH));
-                int thumbY = _listAreaRect.Top + S(2) + (int)((float)_scrollOffset / _maxScroll * (trackH - thumbH));
-                Rectangle thumbRect = new Rectangle(_listAreaRect.Right - S(5), thumbY, S(4), thumbH);
-                using (GraphicsPath tp = RoundRect(thumbRect, S(2)))
-                using (SolidBrush tb = new SolidBrush(Color.FromArgb(145, 148, 163, 192))) {
-                    g.FillPath(tb, tp);
-                }
-            }
-        }
-        g.Restore(st);
-
-        centerFmt.Dispose();
-        leftEllipsis.Dispose();
-        rightFmt.Dispose();
 
         if (!_dwmRounded) {
-            using (Pen bp = new Pen(BorderDark, 1f)) {
-                g.DrawRectangle(bp, 0, 0, w - 1, h - 1);
+            using (Pen bp = new Pen(_line, 1f)) g.DrawRectangle(bp, 0, 0, Width - 1, Height - 1);
+        }
+    }
+
+    // Başlıq: qovluğun öz rənginə boyanmış sahə
+    private void PaintHeader(Graphics g, StringFormat left, StringFormat center) {
+        using (SolidBrush fb = new SolidBrush(_field)) g.FillRectangle(fb, 0, 0, Width, _headerH);
+
+        int x = S(14);
+        if (!_backBtnRect.IsEmpty) {
+            if (_hoverBackBtn) {
+                using (GraphicsPath bp = RoundRect(_backBtnRect, S(6)))
+                using (SolidBrush bb = new SolidBrush(_ctrl)) g.FillPath(bb, bp);
+            }
+            DrawChevron(g, _backBtnRect, -1, _ink);
+            x = _backBtnRect.Right + S(6);
+        }
+        Native.DrawAlphaIcon(g, _folderHeroHIcon, x, (_headerH - _heroSize) / 2, _heroSize);
+
+        int tx = x + _heroSize + S(10);
+        int tw = Math.Max(S(60), _openBtnRect.Left - tx - S(8));
+        using (Font titleFont = UiFont(HeadFont, 16f))
+        using (Font subFont = UiFont("Segoe UI", 12f))
+        using (SolidBrush ink = new SolidBrush(_ink)) {
+            g.DrawString(_folderTitle, titleFont, ink, new RectangleF(tx, S(15), tw, S(24)), left);
+            g.DrawString(_subtitleText, subFont, ink, new RectangleF(tx, S(38), tw, S(19)), left);
+        }
+
+        Color btn = _hoverOpenBtn ? _accent : _ctrl;
+        using (GraphicsPath op = RoundRect(_openBtnRect, S(6)))
+        using (SolidBrush ob = new SolidBrush(btn))
+        using (Pen open = new Pen(_hoverOpenBtn ? _accent : _line, 1f))
+        using (Font of = UiFont("Segoe UI Semibold", 12f))
+        using (SolidBrush ot = new SolidBrush(_hoverOpenBtn ? TextOn(_accent) : _ink)) {
+            g.FillPath(ob, op);
+            g.DrawPath(open, op);
+            g.DrawString("A\u00E7", of, ot, _openBtnRect, center);
+        }
+    }
+
+    private void PaintList(Graphics g, StringFormat left, StringFormat right) {
+        GraphicsState st = g.Save();
+        g.SetClip(_listAreaRect);
+        int rowW = _listAreaRect.Width - ((_maxScroll > 0) ? S(11) : S(2));
+        int ico = S(16);
+
+        using (Font rowFont = UiFont("Segoe UI", 13f))
+        using (Font metaFont = UiFont("Segoe UI", 11.5f))
+        using (SolidBrush ink = new SolidBrush(_ink))
+        using (SolidBrush quiet = new SolidBrush(_graphite))
+        using (SolidBrush hov = new SolidBrush(_hover)) {
+            for (int i = 0; i < _items.Count; i++) {
+                int ry = _listAreaRect.Top + i * _rowStep - _scrollOffset;
+                if (ry + _rowH < _listAreaRect.Top || ry > _listAreaRect.Bottom) continue;
+
+                EntryItem item = _items[i];
+                Rectangle row = new Rectangle(_listAreaRect.Left, ry, rowW, _rowH);
+                bool isHov = (i == _hoverRow);
+                if (isHov) {
+                    using (GraphicsPath rp = RoundRect(row, S(6))) g.FillPath(hov, rp);
+                }
+
+                Native.DrawAlphaIcon(g, item.HIcon, row.X + S(8), row.Y + (_rowH - ico) / 2, ico);
+
+                int metaW = item.IsFolder ? S(26) : S(58);
+                Rectangle meta = new Rectangle(row.Right - metaW - S(4), row.Y + S(4), metaW, _rowH - S(8));
+                if (item.IsFolder) {
+                    bool drill = isHov && _hoverRowDrill;
+                    if (drill) {
+                        using (GraphicsPath dp = RoundRect(meta, S(5)))
+                        using (SolidBrush db = new SolidBrush(_accent)) g.FillPath(db, dp);
+                    }
+                    DrawChevron(g, meta, 1, drill ? TextOn(_accent) : _graphite);
+                } else {
+                    g.DrawString(item.MetaText, metaFont, quiet, meta, right);
+                }
+
+                int nx = row.X + S(8) + ico + S(8);
+                g.DrawString(item.Name, rowFont, ink, new RectangleF(nx, row.Y, Math.Max(S(40), meta.Left - nx - S(4)), _rowH), left);
             }
         }
+
+        if (_maxScroll > 0) {
+            int trackH = _listAreaRect.Height;
+            int thumbH = Math.Max(S(24), (int)((float)trackH * trackH / (trackH + _maxScroll)));
+            int ty = _listAreaRect.Top + (int)((float)_scrollOffset / _maxScroll * (trackH - thumbH));
+            using (GraphicsPath tp = RoundRect(new Rectangle(_listAreaRect.Right - S(4), ty, S(4), thumbH), S(2)))
+            using (SolidBrush tb = new SolidBrush(Mix(_graphite, _sheet, 0.5f))) g.FillPath(tb, tp);
+        }
+        g.Restore(st);
     }
 
     private void HitTestAt(Point p, out int rowIdx, out bool onDrill, out bool onOpen, out bool onBack) {
