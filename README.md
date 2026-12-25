@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/Linux-GNOME%20%7C%20KDE%20%7C%20Nemo%20%7C%20XFCE-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux" />
     <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+" />
     <img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge&logo=open-source-initiative&logoColor=white" alt="MIT License" />
-    <img src="https://img.shields.io/badge/Release-v2.6-6366F1?style=for-the-badge" alt="v2.6" />
+    <img src="https://img.shields.io/badge/Release-v2.7-6366F1?style=for-the-badge" alt="v2.7" />
   </p>
 </div>
 

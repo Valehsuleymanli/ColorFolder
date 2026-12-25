@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import math
 import os
 import sys
 import threading
@@ -73,25 +72,28 @@ APP_VERSION = "2.5"
 
 # ------------------------------------------------------------------ #
 #  Dizayn sistemi
+#  Fikir: kartoteka şkafı. İnterfeys neytral metal/kağız tonlarındadır,
+#  yeganə canlı rəng istifadəçinin seçdiyi qovluq rəngidir.
 # ------------------------------------------------------------------ #
-BG_APP = "#0B1020"
-BG_CARD = "#121A2F"
-BG_ELEV = "#1A2341"
-BG_INPUT = "#0D1427"
-BORDER = "#2A3558"
-BORDER_SOFT = "#1E2845"
-TEXT = "#F1F5F9"
-TEXT_DIM = "#94A3C0"
-TEXT_MUTED = "#64748B"
-ACCENT = "#6366F1"
-ACCENT_SOFT = "#A5B4FC"
-SEL_BG = "#1E2456"
-HOVER_BG = "#212C52"
+THEMES = {
+    "light": dict(
+        PANE="#E3E7E9", SHEET="#FAFBFB", CTRL="#FFFFFF", HOVER="#EDF0F1", LINE="#C5CDD1",
+        INK="#1A2124", GRAPHITE="#536067", SEL="#CDD5D9",
+        OK="#157347", ERR="#B4232F", FIELD_MIX=0.26,
+    ),
+    "dark": dict(
+        PANE="#1F2528", SHEET="#293034", CTRL="#353E43", HOVER="#414B51", LINE="#465157",
+        INK="#EFF2F3", GRAPHITE="#A9B4B9", SEL="#3C474D",
+        OK="#5CC795", ERR="#FF8F98", FIELD_MIX=0.30,
+    ),
+}
+DARK = False
+PANE = SHEET = CTRL = HOVER = LINE = INK = GRAPHITE = SEL = OK = ERR = ""
+FIELD_MIX = 0.0
 
-ACCENT_GRAD = ("#6366F1", "#8B5CF6")
-ACCENT_GRAD_H = ("#7C7FF7", "#A78BFA")
-SUCCESS_GRAD = ("#10B981", "#14B8A6")
-SUCCESS_GRAD_H = ("#34D399", "#2DD4BF")
+FONT_HEAD = "Bahnschrift SemiBold"
+FONT_UI = "Segoe UI"
+FONT_UI_B = "Segoe UI Semibold"
 
 STYLE_NAMES = {
     "win11": "Windows 11",
@@ -100,15 +102,8 @@ STYLE_NAMES = {
     "xp": "Retro XP",
     "flat": "Minimal",
 }
-STYLE_SUBS = {
-    "win11": "3D qradient",
-    "glossy": "Parlaq şüşə",
-    "glass": "Buzlu şəffaf",
-    "xp": "Windows XP",
-    "flat": "Mat və düz",
-}
 BADGE_NAMES = {
-    "none": "Sadə",
+    "none": "Nişansız",
     "star": "Ulduz",
     "heart": "Ürək",
     "check": "Tamamlanıb",
@@ -120,257 +115,151 @@ BADGE_NAMES = {
     "music": "Musiqi",
 }
 DEFAULT_FOLDER_HEX = "#FACC15"
+PRESET_NAMES = {h.upper(): n for n, h in PRESET_COLORS}
 
 SCALE = 1.0
+
+
+def apply_theme(dark: bool) -> None:
+    """Rəng tokenlərini seçir. Vidjetlər qurulmazdan əvvəl çağırılmalıdır."""
+    globals().update(THEMES["dark" if dark else "light"], DARK=dark)
+
+
+apply_theme(False)
+
+
+def system_prefers_dark() -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        ) as k:
+            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+    except OSError:
+        return False
+
+
+def system_animations_enabled() -> bool:
+    if not IS_WINDOWS:
+        return True
+    try:
+        val = wintypes.BOOL(True)
+        ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(val), 0)
+        return bool(val.value)
+    except Exception:
+        return True
 
 
 def px(v: float) -> int:
     return max(1, int(round(v * SCALE)))
 
 
-def _rgba(hex_color: str, a: int = 255) -> Tuple[int, int, int, int]:
+# ------------------------------------------------------------------ #
+#  Rəng hesablamaları və keşlənmiş formalar
+# ------------------------------------------------------------------ #
+def mix(a: str, b: str, t: float) -> str:
+    """a rənginin t payı ilə b rənginin qarışığı."""
+    ca, cb = hex_to_rgb(a), hex_to_rgb(b)
+    return "#{:02X}{:02X}{:02X}".format(*(round(x * t + y * (1 - t)) for x, y in zip(ca, cb)))
+
+
+def _luminance(hex_color: str) -> float:
+    def lin(c: int) -> float:
+        v = c / 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
     r, g, b = hex_to_rgb(hex_color)
-    return (r, g, b, a)
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 
 
-# ------------------------------------------------------------------ #
-#  Ultra-sürətli 9-dilimli (9-slice) yuvarlaq forma və effekt mühərriki
-# ------------------------------------------------------------------ #
-_IMG_CACHE: Dict[tuple, Image.Image] = {}
-_TK_ROUNDED_CACHE: Dict[tuple, ImageTk.PhotoImage] = {}
-_CORNER_CACHE: Dict[tuple, Tuple[Image.Image, Image.Image, Image.Image, Image.Image]] = {}
-_GLOW_ALPHA_CACHE: Dict[int, Image.Image] = {}
-_DOT_GRID_CACHE: Dict[Tuple[int, int, int], Image.Image] = {}
-_CIRCLE_CACHE: Dict[tuple, Image.Image] = {}
+def contrast(a: str, b: str) -> float:
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 
 
-def rounded_photo(w, h, r, fill=None, outline=None, ow=1, gradient=None) -> ImageTk.PhotoImage:
-    """Yuvarlaq forma üçün keşlənmiş ImageTk.PhotoImage qaytarır (0 hover allocation!)."""
-    w, h = max(4, int(w)), max(4, int(h))
-    r = max(0, min(int(r), w // 2, h // 2))
-    ow = max(0, int(ow)) if outline else 0
-    key = (w, h, r, fill, outline, ow, gradient)
-    cached = _TK_ROUNDED_CACHE.get(key)
-    if cached is not None:
-        return cached
-    photo = ImageTk.PhotoImage(rounded_image(w, h, r, fill, outline, ow, gradient))
-    if w * h <= 220_000:
-        if len(_TK_ROUNDED_CACHE) > 260:
-            _TK_ROUNDED_CACHE.clear()
-        _TK_ROUNDED_CACHE[key] = photo
+def text_on(bg: str) -> str:
+    """Ağ mətn iri şrift üçün kifayət qədər kontrastlıdırsa (3:1) ağ, əks halda tünd."""
+    return "#FFFFFF" if contrast(bg, "#FFFFFF") >= 3 else "#12181A"
+
+
+_PHOTO_CACHE: Dict[tuple, ImageTk.PhotoImage] = {}
+
+
+def _cached_photo(key: tuple, draw: Callable[[], Image.Image]) -> ImageTk.PhotoImage:
+    photo = _PHOTO_CACHE.get(key)
+    if photo is None:
+        if len(_PHOTO_CACHE) > 400:
+            _PHOTO_CACHE.clear()  # aktiv şəkillərin istinadını vidjetlər özü saxlayır
+        photo = _PHOTO_CACHE[key] = ImageTk.PhotoImage(draw())
     return photo
 
 
-def _get_9slice_corners(
-    r: int, fill_rgba: Tuple[int, int, int, int], outline_rgba: Optional[Tuple[int, int, int, int]], ow: int
-) -> Tuple[Image.Image, Image.Image, Image.Image, Image.Image]:
-    """Künc qövslərini yalnız 1 dəfə 4x supersampling ilə çəkib 4 künc kəsiyi kimi keşləyir."""
-    key = (r, fill_rgba, outline_rgba, ow)
-    cached = _CORNER_CACHE.get(key)
-    if cached is not None:
-        return cached
-
-    ss = 4
-    box = 2 * r + 8
-    B = box * ss
-    mask = Image.new("L", (B, B), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, B - 1, B - 1], radius=r * ss, fill=255)
-    tpl = Image.new("RGBA", (B, B), (0, 0, 0, 0))
-    tpl.paste(Image.new("RGBA", (B, B), fill_rgba), (0, 0), mask)
-    if outline_rgba and ow > 0:
-        ImageDraw.Draw(tpl).rounded_rectangle(
-            [0, 0, B - 1, B - 1], radius=r * ss, outline=outline_rgba, width=max(1, ow * ss)
-        )
-    small = tpl.resize((box, box), Image.Resampling.LANCZOS)
-    tl = small.crop((0, 0, r, r))
-    tr = small.crop((box - r, 0, box, r))
-    bl = small.crop((0, box - r, r, box))
-    br = small.crop((box - r, box - r, box, box))
-    res = (tl, tr, bl, br)
-    _CORNER_CACHE[key] = res
-    return res
-
-
-def rounded_image(w, h, r, fill=None, outline=None, ow=1, gradient=None) -> Image.Image:
+def rounded_photo(w, h, r, fill, outline=None, ow=1) -> ImageTk.PhotoImage:
     w, h = max(4, int(w)), max(4, int(h))
     r = max(0, min(int(r), w // 2, h // 2))
-    ow = max(0, int(ow)) if outline else 0
-    key = (w, h, r, fill, outline, ow, gradient)
-    cached = _IMG_CACHE.get(key)
-    if cached is not None:
-        return cached
 
-    # Böyük kartlar və düz rəngli düymələr üçün 9-slice üsulu (~80x daha sürətli!)
-    if gradient is None and r >= 2 and w > 2 * r + 2 and h > 2 * r + 2:
-        fill_rgba = _rgba(fill or BG_CARD)
-        out_rgba = _rgba(outline) if outline else None
-        tl, tr, bl, br = _get_9slice_corners(r, fill_rgba, out_rgba, ow)
+    def draw() -> Image.Image:
+        ss = 3
+        img = Image.new("RGBA", (w * ss, h * ss), hex_to_rgb(outline or fill) + (0,))
+        ImageDraw.Draw(img).rounded_rectangle(
+            [0, 0, w * ss - 1, h * ss - 1], radius=r * ss, fill=fill,
+            outline=outline, width=ow * ss if outline else 0,
+        )
+        return img.reduce(ss)
 
-        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    return _cached_photo(("round", w, h, r, fill, outline, ow), draw)
+
+
+def dot_photo(size: int, color: str, symbol: Optional[str] = None) -> ImageTk.PhotoImage:
+    def draw() -> Image.Image:
+        S = size * 4
+        img = Image.new("RGBA", (S, S), hex_to_rgb(color) + (0,))
         d = ImageDraw.Draw(img)
-        d.rectangle([r, 0, w - r - 1, h - 1], fill=fill_rgba)
-        d.rectangle([0, r, r - 1, h - r - 1], fill=fill_rgba)
-        d.rectangle([w - r, r, w - 1, h - r - 1], fill=fill_rgba)
-
-        if out_rgba and ow > 0:
-            d.rectangle([r, 0, w - r - 1, ow - 1], fill=out_rgba)
-            d.rectangle([r, h - ow, w - r - 1, h - 1], fill=out_rgba)
-            d.rectangle([0, r, ow - 1, h - r - 1], fill=out_rgba)
-            d.rectangle([w - ow, r, w - 1, h - r - 1], fill=out_rgba)
-
-        img.paste(tl, (0, 0))
-        img.paste(tr, (w - r, 0))
-        img.paste(bl, (0, h - r))
-        img.paste(br, (w - r, h - r))
-
-        if w * h <= 260_000:
-            if len(_IMG_CACHE) > 400:
-                _IMG_CACHE.clear()
-            _IMG_CACHE[key] = img
-        return img
-
-    ss = 3 if w * h <= 90_000 else 2
-    W, H = w * ss, h * ss
-    mask = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W - 1, H - 1], radius=r * ss, fill=255)
-
-    if gradient:
-        c1, c2 = hex_to_rgb(gradient[0]), hex_to_rgb(gradient[1])
-        grad = Image.linear_gradient("L").rotate(90).resize((W, H), Image.Resampling.BILINEAR)
-        fill_img = Image.composite(
-            Image.new("RGBA", (W, H), c2 + (255,)),
-            Image.new("RGBA", (W, H), c1 + (255,)),
-            grad,
-        )
-    else:
-        fill_img = Image.new("RGBA", (W, H), _rgba(fill or BG_CARD))
-
-    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    out.paste(fill_img, (0, 0), mask)
-    if outline and ow > 0:
-        ImageDraw.Draw(out).rounded_rectangle(
-            [0, 0, W - 1, H - 1], radius=r * ss, outline=_rgba(outline), width=max(1, ow * ss)
-        )
-    img = out.resize((w, h), Image.Resampling.LANCZOS)
-
-    if w * h <= 200_000:
-        if len(_IMG_CACHE) > 400:
-            _IMG_CACHE.clear()
-        _IMG_CACHE[key] = img
-    return img
-
-
-def circle_image(size: int, c1: str, c2: Optional[str] = None, symbol: Optional[str] = None) -> Image.Image:
-    size = max(8, int(size))
-    ckey = (size, c1, c2, symbol)
-    cached = _CIRCLE_CACHE.get(ckey)
-    if cached is not None:
-        return cached
-
-    ss = 4
-    S = size * ss
-    mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).ellipse([0, 0, S - 1, S - 1], fill=255)
-    if c2:
-        grad = Image.linear_gradient("L").rotate(45, expand=False).resize((S, S))
-        fill = Image.composite(Image.new("RGBA", (S, S), _rgba(c2)), Image.new("RGBA", (S, S), _rgba(c1)), grad)
-    else:
-        fill = Image.new("RGBA", (S, S), _rgba(c1))
-    out = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    out.paste(fill, (0, 0), mask)
-
-    if symbol:
-        d = ImageDraw.Draw(out)
-        fg = (255, 255, 255, 255)
+        d.ellipse([0, 0, S - 1, S - 1], fill=color)
+        fg = text_on(color)
         if symbol == "check":
             d.line(
                 [(S * 0.28, S * 0.53), (S * 0.44, S * 0.68), (S * 0.74, S * 0.35)],
-                fill=fg,
-                width=max(3, int(S * 0.11)),
-                joint="curve",
+                fill=fg, width=int(S * 0.11), joint="curve",
             )
-        elif symbol == "error":
-            d.rounded_rectangle([S * 0.44, S * 0.23, S * 0.56, S * 0.57], radius=int(S * 0.05), fill=fg)
-            d.ellipse([S * 0.43, S * 0.66, S * 0.57, S * 0.80], fill=fg)
-        elif symbol == "info":
-            d.ellipse([S * 0.43, S * 0.22, S * 0.57, S * 0.36], fill=fg)
-            d.rounded_rectangle([S * 0.44, S * 0.44, S * 0.56, S * 0.78], radius=int(S * 0.05), fill=fg)
+        elif symbol in ("error", "info"):
+            bar, dot = ((0.23, 0.57), (0.66, 0.80)) if symbol == "error" else ((0.44, 0.78), (0.22, 0.36))
+            d.rounded_rectangle([S * 0.44, S * bar[0], S * 0.56, S * bar[1]], radius=int(S * 0.05), fill=fg)
+            d.ellipse([S * 0.43, S * dot[0], S * 0.57, S * dot[1]], fill=fg)
+        return img.reduce(4)
 
-    res = out.resize((size, size), Image.Resampling.LANCZOS)
-    if len(_CIRCLE_CACHE) > 128:
-        _CIRCLE_CACHE.clear()
-    _CIRCLE_CACHE[ckey] = res
-    return res
+    return _cached_photo(("dot", size, color, symbol), draw)
 
 
-def radial_glow(diameter: int, hex_color: str, max_alpha: int = 95) -> Image.Image:
-    """Kənarları tam sıfıra enən hamar radial Qaus parıltısı (sürətli LUT cədvəli ilə)."""
-    diameter = max(16, int(diameter))
-    alpha_mask = _GLOW_ALPHA_CACHE.get(diameter)
-    if alpha_mask is None:
-        s = 64
-        m = Image.new("L", (s, s), 0)
-        cx = (s - 1) / 2.0
-        pix = []
-        for y in range(s):
-            dy = (y - cx) / cx
-            for x in range(s):
-                dx = (x - cx) / cx
-                r2 = dx * dx + dy * dy
-                if r2 >= 1.0:
-                    pix.append(0)
-                else:
-                    pix.append(int(255 * math.exp(-3.2 * r2) * ((1.0 - r2) ** 1.5)))
-        m.putdata(pix)
-        alpha_mask = m.resize((diameter, diameter), Image.Resampling.BICUBIC)
-        if len(_GLOW_ALPHA_CACHE) > 24:
-            _GLOW_ALPHA_CACHE.clear()
-        _GLOW_ALPHA_CACHE[diameter] = alpha_mask
+def drawer_folder_photo(w: int, h: int, color: str, checked: bool, mark_x: int) -> ImageTk.PhotoImage:
+    """Siyirtmədə dik duran qovluq: sol üstündə dili olan vərəq."""
 
-    sc = max(0.0, min(1.0, max_alpha / 255.0))
-    lut = [int(i * sc) for i in range(256)]
-    img = Image.new("RGBA", (diameter, diameter), _rgba(hex_color))
-    img.putalpha(alpha_mask.point(lut))
-    return img
+    def draw() -> Image.Image:
+        ss = 3
+        W, H = w * ss, h * ss
+        r, lip, edge = px(5) * ss, px(6) * ss, px(1) * ss
+        img = Image.new("RGBA", (W, H), hex_to_rgb(color) + (0,))
+        d = ImageDraw.Draw(img)
 
+        def sheet(inset: int, fill: str) -> None:
+            d.rounded_rectangle([inset, inset, int(W * 0.46) - inset, H], radius=r, fill=fill)
+            d.rounded_rectangle([inset, lip + inset, W - 1 - inset, H + r], radius=r, fill=fill)
+            d.rectangle([inset, lip + r, inset + r, H], fill=fill)
 
-def _get_dot_grid(w: int, h: int, step: int) -> Image.Image:
-    """Hero fonundakı nöqtə şəbəkəsini 1 dəfə yaradıb keşləyir."""
-    key = (w, h, step)
-    cached = _DOT_GRID_CACHE.get(key)
-    if cached is not None:
-        return cached
-    dots = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    dd = ImageDraw.Draw(dots)
-    pts = [(x, y) for y in range(step, h, step) for x in range(step, w, step)]
-    if pts:
-        dd.point(pts, fill=(255, 255, 255, 18))
-    if len(_DOT_GRID_CACHE) > 12:
-        _DOT_GRID_CACHE.clear()
-    _DOT_GRID_CACHE[key] = dots
-    return dots
+        sheet(0, mix(color, "#000000", 0.72))
+        sheet(edge, color)
+        if checked:
+            cx, cy, u = mark_x * ss, lip + px(15) * ss, px(5) * ss
+            d.line(
+                [(cx - u, cy), (cx - u * 0.25, cy + u * 0.75), (cx + u, cy - u * 0.7)],
+                fill=text_on(color), width=px(2) * ss, joint="curve",
+            )
+        return img.reduce(ss)
 
-
-def h_gradient(w: int, h: int, stops) -> Image.Image:
-    data = []
-    for i in range(256):
-        t = i / 255
-        for j in range(len(stops) - 1):
-            p0, c0 = stops[j]
-            p1, c1 = stops[j + 1]
-            if t <= p1 or j == len(stops) - 2:
-                u = 0.0 if p1 == p0 else min(1.0, max(0.0, (t - p0) / (p1 - p0)))
-                a, b = hex_to_rgb(c0), hex_to_rgb(c1)
-                data.append(tuple(int(a[k] + (b[k] - a[k]) * u) for k in range(3)))
-                break
-    strip = Image.new("RGB", (256, 1))
-    strip.putdata(data)
-    return strip.resize((max(1, w), max(1, h)), Image.Resampling.BILINEAR).convert("RGBA")
-
-
-def _is_light(hex_color: str) -> bool:
-    r, g, b = hex_to_rgb(hex_color)
-    return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.68
+    return _cached_photo(("drawer", w, h, color, checked, mark_x), draw)
 
 
 # ------------------------------------------------------------------ #
@@ -394,16 +283,16 @@ def _enable_high_dpi() -> None:
             pass
 
 
-def _enable_dark_titlebar(window: tk.Misc) -> None:
+def _style_titlebar(window: tk.Misc) -> None:
     if sys.platform != "win32":
         return
     try:
         window.update_idletasks()
         hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
-        val = ctypes.c_int(1)
+        val = ctypes.c_int(1 if DARK else 0)
         for attr in (20, 19):
             ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
-        r, g, b = hex_to_rgb(BG_CARD)
+        r, g, b = hex_to_rgb(PANE)
         caption = ctypes.c_int(r | (g << 8) | (b << 16))
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption))
     except Exception:
@@ -505,285 +394,346 @@ class Win32FileDropTarget:
 # ------------------------------------------------------------------ #
 #  Xüsusi vidjetlər
 # ------------------------------------------------------------------ #
-class RoundButton(tk.Canvas):
-    """Yuvarlaq künclü, qradientli, hover effektli sürətli düymə."""
+class Control(tk.Canvas):
+    """Hover, basılma, klaviatura fokusu və Space ilə işləyən vidjetlərin əsası."""
 
-    def __init__(
-        self,
-        master,
-        text: str,
-        command=None,
-        *,
-        parent_bg: str,
-        bg: str = BG_ELEV,
-        hover_bg: Optional[str] = None,
-        fg: str = TEXT,
-        hover_fg: Optional[str] = None,
-        gradient=None,
-        hover_gradient=None,
-        outline: Optional[str] = BORDER,
-        font=("Segoe UI Semibold", 10),
-        height: int = 36,
-        radius: int = 10,
-        padx: int = 16,
-        fill: bool = False,
-    ):
-        self._font = tkfont.Font(root=master, font=font)
-        self._text = text
-        self._padx = px(padx)
-        self._fill = fill
-        self._bh = px(height)
-        self._bw = self._calc_w()
+    def __init__(self, master, w: int, h: int, parent_bg: str, command):
         super().__init__(
-            master, width=self._bw, height=self._bh, bg=parent_bg,
-            highlightthickness=0, bd=0, cursor="hand2",
+            master, width=w, height=h, bg=parent_bg, highlightthickness=0, bd=0,
+            cursor="hand2", takefocus=1,
         )
+        self._bw, self._bh = w, h
         self._cmd = command
-        self._r = px(radius)
-        self._hover = False
-        self._pressed = False
-        self.set_style(
-            bg=bg, hover_bg=hover_bg, fg=fg, hover_fg=hover_fg,
-            gradient=gradient, hover_gradient=hover_gradient, outline=outline, redraw=False,
-        )
-
-        self._img_id = self.create_image(0, 0, anchor="nw")
-        self._txt_id = self.create_text(self._bw / 2, self._bh / 2, text=text, fill=fg, font=self._font)
-
-        self.bind("<Enter>", self._on_enter)
-        self.bind("<Leave>", self._on_leave)
-        self.bind("<ButtonPress-1>", self._on_press)
+        self._hover = self._pressed = self._focused = False
+        self.bind("<Enter>", lambda _e: self._set(hover=True))
+        self.bind("<Leave>", lambda _e: self._set(hover=False, pressed=False))
+        self.bind("<ButtonPress-1>", lambda _e: self._set(pressed=True))
         self.bind("<ButtonRelease-1>", self._on_release)
+        self.bind("<FocusIn>", lambda _e: self._set(focused=True))
+        self.bind("<FocusOut>", lambda _e: self._set(focused=False))
+        self.bind("<space>", lambda _e: self._invoke())
         self.bind("<Configure>", self._on_configure)
-        self._redraw()
 
-    def _calc_w(self) -> int:
-        return self._font.measure(self._text) + 2 * self._padx
+    def _set(self, **state) -> None:
+        changed = False
+        for k, v in state.items():
+            if getattr(self, "_" + k) != v:
+                setattr(self, "_" + k, v)
+                changed = True
+        if changed:
+            self._draw()
 
-    def set_style(
-        self, *, bg=BG_ELEV, hover_bg=None, fg=TEXT, hover_fg=None,
-        gradient=None, hover_gradient=None, outline=None, redraw=True
-    ) -> None:
-        self._bg = bg
-        self._hover_bg = hover_bg or bg
-        self._fg = fg
-        self._hover_fg = hover_fg or fg
-        self._grad = gradient
-        self._hgrad = hover_gradient or gradient
-        self._outline = outline
-        if redraw:
-            self._redraw()
-
-    def set_text(self, text: str) -> None:
-        if text == self._text:
-            return
-        self._text = text
-        self.itemconfigure(self._txt_id, text=text)
-        if not self._fill:
-            new_w = self._calc_w()
-            if new_w != self._bw:
-                self._bw = new_w
-                self.configure(width=self._bw)
-        self._redraw()
-
-    def _redraw(self) -> None:
-        w, h = max(4, self._bw), max(4, self._bh)
-        hov = self._hover
-        self._photo = rounded_photo(
-            w, h, min(self._r, h // 2),
-            fill=self._hover_bg if hov else self._bg,
-            outline=None if (self._hgrad if hov else self._grad) else self._outline,
-            gradient=self._hgrad if hov else self._grad,
-        )
-        self.itemconfigure(self._img_id, image=self._photo)
-        self.coords(self._txt_id, w / 2, h / 2 + (1 if self._pressed else 0))
-        self.itemconfigure(self._txt_id, fill=self._hover_fg if hov else self._fg)
-
-    def _on_configure(self, e) -> None:
-        if (e.width, e.height) != (self._bw, self._bh) and e.width > 4 and e.height > 4:
-            self._bw, self._bh = e.width, e.height
-            self._redraw()
-
-    def _on_enter(self, _e) -> None:
-        if not self._hover:
-            self._hover = True
-            self._redraw()
-
-    def _on_leave(self, _e) -> None:
-        if self._hover or self._pressed:
-            self._hover = False
-            self._pressed = False
-            self._redraw()
-
-    def _on_press(self, _e) -> None:
-        self._pressed = True
-        self._redraw()
+    def _invoke(self) -> None:
+        if callable(self._cmd):
+            self._cmd()
 
     def _on_release(self, e) -> None:
         was = self._pressed
-        self._pressed = False
-        self._redraw()
-        if was and 0 <= e.x <= self._bw and 0 <= e.y <= self._bh and callable(self._cmd):
-            self._cmd()
-
-
-class Card(tk.Canvas):
-    """Yuvarlaq künclü 9-slice kart konteyneri (~0.35ms render)."""
-
-    def __init__(
-        self, master, *, parent_bg: str, fill: str = BG_CARD,
-        border: str = BORDER_SOFT, radius: int = 18, pad: int = 18
-    ):
-        super().__init__(master, bg=parent_bg, highlightthickness=0, bd=0)
-        self._fill, self._border = fill, border
-        self._r, self._pad = px(radius), px(pad)
-        self._bg_id = self.create_image(0, 0, anchor="nw")
-        self.inner = tk.Frame(self, bg=fill)
-        self._win = self.create_window(self._pad, self._pad, anchor="nw", window=self.inner)
-        self._size = (0, 0)
-        self._bg_job = None
-        self.bind("<Configure>", self._on_configure)
-
-    def _on_configure(self, e) -> None:
-        if (e.width, e.height) == self._size:
-            return
-        self._size = (e.width, e.height)
-        self.itemconfigure(
-            self._win,
-            width=max(1, e.width - 2 * self._pad),
-            height=max(1, e.height - 2 * self._pad),
-        )
-        if e.width >= 8 and e.height >= 8:
-            if self._bg_job:
-                try:
-                    self.after_cancel(self._bg_job)
-                except Exception:
-                    pass
-            self._bg_job = self.after(14, self._redraw_bg)
-
-    def _redraw_bg(self) -> None:
-        self._bg_job = None
-        w, h = self._size
-        if w >= 8 and h >= 8:
-            self._photo = rounded_photo(w, h, self._r, self._fill, self._border, 1)
-            self.itemconfigure(self._bg_id, image=self._photo)
-
-
-class Tile(tk.Canvas):
-    """Ölçüyə uyğunlaşan seçilə bilən plitə (üslub və nişan seçimi üçün)."""
-
-    def __init__(
-        self, master, w: int, h: int, *, parent_bg: str, command,
-        title: str = "", subtitle: str = "", radius: int = 12, on_hover=None, vertical: bool = False
-    ):
-        self._bw, self._bh = px(w), px(h)
-        super().__init__(
-            master, width=self._bw, height=self._bh, bg=parent_bg,
-            highlightthickness=0, bd=0, cursor="hand2",
-        )
-        self._r = px(radius)
-        self._cmd = command
-        self._on_hover_cb = on_hover
-        self._has_title = bool(title)
-        self._has_sub = bool(subtitle)
-        self._vertical = vertical
-        self._sel = False
-        self._hov = False
-        self._bg_id = self.create_image(0, 0, anchor="nw")
-        self._icon_id = self.create_image(self._bw / 2, self._bh / 2, anchor="center")
-        self._title_id = None
-        self._sub_id = None
-        if title:
-            self._title_id = self.create_text(
-                0, 0, text=title, anchor="center" if vertical else "w",
-                fill=TEXT, font=("Segoe UI Semibold", 9 if vertical else 10),
-            )
-            if subtitle and not vertical:
-                self._sub_id = self.create_text(
-                    0, 0, text=subtitle, anchor="w", fill=TEXT_MUTED, font=("Segoe UI", 8)
-                )
-        self._layout_items()
-        self.bind("<Enter>", self._enter)
-        self.bind("<Leave>", self._leave)
-        self.bind("<Configure>", self._on_configure)
-        self.bind("<Button-1>", lambda _e: self._cmd() if callable(self._cmd) else None)
-        self._draw()
-
-    def _layout_items(self) -> None:
-        if self._has_title and self._vertical:
-            self.coords(self._icon_id, self._bw / 2, self._bh * 0.38)
-            if self._title_id:
-                self.coords(self._title_id, self._bw / 2, self._bh * 0.78)
-        elif self._has_title:
-            self.coords(self._icon_id, self._bh / 2 + px(2), self._bh / 2)
-            tx = self._bh + px(2)
-            dy = px(8) if self._has_sub else 0
-            if self._title_id:
-                self.coords(self._title_id, tx, self._bh / 2 - dy)
-            if self._sub_id:
-                self.coords(self._sub_id, tx, self._bh / 2 + px(10))
-        else:
-            self.coords(self._icon_id, self._bw / 2, self._bh / 2)
+        self._set(pressed=False)
+        if was and 0 <= e.x <= self._bw and 0 <= e.y <= self._bh:
+            self._invoke()
 
     def _on_configure(self, e) -> None:
         if (e.width, e.height) != (self._bw, self._bh) and e.width > 4 and e.height > 4:
             self._bw, self._bh = e.width, e.height
-            self._layout_items()
-            if getattr(self, "_cfg_job", None):
-                try:
-                    self.after_cancel(self._cfg_job)
-                except Exception:
-                    pass
-            self._cfg_job = self.after(14, self._draw)
+            self._draw()
+
+    def _draw(self) -> None:
+        raise NotImplementedError
+
+
+class Button(Control):
+    """Mətn düyməsi. `hint` sağ kənarda göstərilən qısayoldur."""
+
+    def __init__(
+        self, master, text: str, command=None, *, parent_bg: str, bg: Optional[str] = None,
+        hover_bg: Optional[str] = None, fg: Optional[str] = None, outline: Optional[str] = None,
+        font=(FONT_UI_B, 9), height: int = 34, radius: int = 6, padx: int = 14, hint: str = "",
+    ):
+        self._font = tkfont.Font(root=master, font=font)
+        self._text, self._padx, self._r = text, px(padx), px(radius)
+        super().__init__(master, self._font.measure(text) + 2 * self._padx, px(height), parent_bg, command)
+        self._img_id = self.create_image(0, 0, anchor="nw")
+        self._txt_id = self.create_text(0, 0, text=text, font=self._font)
+        self._hint_id = self.create_text(0, 0, text=hint, font=(FONT_UI, 9), anchor="e") if hint else None
+        self.set_style(bg or CTRL, hover_bg or HOVER, fg or INK, outline if bg else LINE)
+
+    def set_style(self, bg: str, hover_bg: str, fg: str, outline: Optional[str] = None) -> None:
+        self._bg, self._hover_bg, self._fg, self._outline = bg, hover_bg, fg, outline
+        self._draw()
+
+    def set_text(self, text: str) -> None:
+        self._text = text
+        self.itemconfigure(self._txt_id, text=text)
+        self._draw()
+
+    def _draw(self) -> None:
+        w, h = self._bw, self._bh
+        # Fokus halqası düymənin öz mətn rəngindədir, ona görə hər fonda görünür
+        outline, ow = (self._fg, px(2)) if self._focused else (self._outline, px(1))
+        self._photo = rounded_photo(w, h, self._r, self._hover_bg if self._hover else self._bg, outline, ow)
+        self.itemconfigure(self._img_id, image=self._photo)
+        dy = 1 if self._pressed else 0
+        self.coords(self._txt_id, w / 2, h / 2 + dy)
+        self.itemconfigure(self._txt_id, fill=self._fg)
+        if self._hint_id:
+            room = w - self._font.measure(self._text) > px(200)
+            self.coords(self._hint_id, w - self._padx, h / 2 + dy)
+            self.itemconfigure(self._hint_id, fill=self._fg, state="normal" if room else "hidden")
+
+
+class Switch(Control):
+    """Vəziyyəti açıq göstərən açar: ad + sürüşən düymə."""
+
+    def __init__(self, master, text: str, command, *, parent_bg: str):
+        font = tkfont.Font(root=master, font=(FONT_UI, 9))
+        self._tw, self._th = px(32), px(18)
+        self._tx = font.measure(text) + px(8)
+        self._on = False
+        super().__init__(master, self._tx + self._tw + px(3), px(26), parent_bg, command)
+        self._font = font
+        self._lbl = self.create_text(0, px(13), text=text, anchor="w", font=font)
+        self._track = self.create_image(self._tx, px(13), anchor="w")
+        self._knob = self.create_image(0, px(13), anchor="center")
+        self._draw()
+
+    def set_on(self, value: bool) -> None:
+        self._on = value
+        self._draw()
+
+    def _draw(self) -> None:
+        edge = INK if (self._on or self._focused or self._hover) else GRAPHITE
+        self._track_img = rounded_photo(
+            self._tw, self._th, self._th // 2, INK if self._on else PANE, edge, px(2 if self._focused else 1)
+        )
+        self._knob_img = dot_photo(px(10), PANE if self._on else edge)
+        self.itemconfigure(self._track, image=self._track_img)
+        self.itemconfigure(self._knob, image=self._knob_img)
+        self.coords(self._knob, self._tx + (self._tw - px(9) if self._on else px(9)), px(13))
+        self.itemconfigure(self._lbl, fill=INK if (self._hover or self._focused) else GRAPHITE)
+
+
+class Tile(Control):
+    """Üslub və nişan üçün seçilə bilən plitə."""
+
+    def __init__(self, master, w: int, h: int, *, parent_bg: str, command, title: str = "", on_hover=None):
+        super().__init__(master, px(w), px(h), parent_bg, command)
+        self._sel = False
+        self._bg_id = self.create_image(0, 0, anchor="nw")
+        self._icon_id = self.create_image(0, 0, anchor="center")
+        self._title_id = self.create_text(0, 0, text=title, font=(FONT_UI, 9)) if title else None
+        if on_hover:
+            for ev, on in (("<Enter>", True), ("<FocusIn>", True), ("<Leave>", False), ("<FocusOut>", False)):
+                self.bind(ev, lambda _e, on=on: on_hover(on), add="+")
+        self._draw()
 
     def set_icon(self, pil_img: Image.Image) -> None:
         self._icon = ImageTk.PhotoImage(pil_img)
         self.itemconfigure(self._icon_id, image=self._icon)
 
     def set_selected(self, value: bool) -> None:
-        if value != self._sel:
-            self._sel = value
-            self._draw()
+        self._set(sel=value)
 
     def _draw(self) -> None:
-        self._cfg_job = None
+        w, h = self._bw, self._bh
         if self._sel:
-            fill, out, ow = SEL_BG, ACCENT, px(2)
-        elif self._hov:
-            fill, out, ow = HOVER_BG, BORDER, 1
+            fill, out, ow = CTRL, INK, px(2)
+        elif self._focused:
+            fill, out, ow = HOVER, GRAPHITE, px(2)
         else:
-            fill, out, ow = BG_ELEV, BORDER_SOFT, 1
-        self._photo = rounded_photo(self._bw, self._bh, self._r, fill, out, ow)
+            fill, out, ow = (HOVER if self._hover else SHEET), LINE, px(1)
+        self._photo = rounded_photo(w, h, px(6), fill, out, ow)
         self.itemconfigure(self._bg_id, image=self._photo)
+        self.coords(self._icon_id, w / 2, h * 0.39 if self._title_id else h / 2)
         if self._title_id:
-            self.itemconfigure(self._title_id, fill=TEXT if self._sel else "#CBD5E1")
-        if self._sub_id:
-            self.itemconfigure(self._sub_id, fill=ACCENT_SOFT if self._sel else TEXT_MUTED)
+            self.coords(self._title_id, w / 2, h - px(14))
+            self.itemconfigure(self._title_id, fill=INK if self._sel else GRAPHITE)
 
-    def _enter(self, _e) -> None:
-        if not self._hov:
-            self._hov = True
-            self._draw()
-        if self._on_hover_cb:
-            self._on_hover_cb(True)
 
-    def _leave(self, _e) -> None:
-        if self._hov:
-            self._hov = False
-            self._draw()
-        if self._on_hover_cb:
-            self._on_hover_cb(False)
+class ColorDrawer:
+    """Rəng palitrası: siyirtmədə dik duran qovluqlar. Seçilən qovluq yuxarı qalxır."""
+
+    REST, HOVERED, PICKED = 42, 52, 68  # görünən hündürlük
+    ZONE = 96  # etiketlə birlikdə səhnənin altında tutduğu yer
+
+    def __init__(self, canvas: tk.Canvas, on_pick: Callable[[str], None], animate: bool):
+        self.c = canvas
+        self._on_pick = on_pick
+        self._animate = animate
+        self._colors: List[Tuple[str, str]] = []  # (ad, hex)
+        self._items: List[int] = []
+        self._photos: List[ImageTk.PhotoImage] = []
+        self._xs: List[float] = []
+        self._vis: List[float] = []
+        self._hover = -1
+        self._selected = ""
+        self._focused = False
+        self._w = self._h = 0
+        self._sheet_w = 0
+        self._job = None
+        self._ring = canvas.create_rectangle(0, 0, 0, 0, outline=INK, width=px(2), state="hidden")
+        self._label = canvas.create_text(0, 0, font=(FONT_UI_B, 9), anchor="s", state="hidden")
+        canvas.bind("<Motion>", self._on_motion)
+        canvas.bind("<Leave>", lambda _e: self._set_hover(-1))
+        canvas.bind("<Button-1>", self._on_click)
+        canvas.bind("<Left>", lambda _e: self._step(-1))
+        canvas.bind("<Right>", lambda _e: self._step(1))
+        canvas.bind("<FocusIn>", lambda _e: self._set_focus(True))
+        canvas.bind("<FocusOut>", lambda _e: self._set_focus(False))
+
+    def set_colors(self, colors: List[Tuple[str, str]]) -> None:
+        if colors == self._colors:
+            return
+        self._colors = list(colors)
+        self._hover = -1
+        for it in self._items:
+            self.c.delete(it)
+        self._items = [self.c.create_image(0, 0, anchor="nw") for _ in colors]
+        self._vis = [float(px(self.REST))] * len(colors)
+        self._layout()
+
+    def set_selected(self, hex_color: str) -> None:
+        if hex_color.upper() != self._selected:
+            self._selected = hex_color.upper()
+            self._paint()
+            self._move()
+
+    def resize(self, w: int, h: int) -> None:
+        if (w, h) != (self._w, self._h):
+            self._w, self._h = w, h
+            self._layout()
+
+    def cancel(self) -> None:
+        if self._job:
+            self.c.after_cancel(self._job)
+            self._job = None
+
+    def _layout(self) -> None:
+        n = len(self._colors)
+        if not n or self._w < 50:
+            return
+        margin = px(28)
+        extra = n > len(PRESET_COLORS)  # özəl rənglər kiçik ara ilə ayrılır
+        pitch = (self._w - 2 * margin) / (n + 0.45 + (0.4 if extra else 0))
+        self._pitch = pitch
+        self._sheet_w = int(pitch * 1.45)
+        self._xs = [
+            margin + pitch * (i + (0.4 if i >= len(PRESET_COLORS) else 0)) for i in range(n)
+        ]
+        self._paint()
+        self._vis = [float(self._target(i)) for i in range(n)]
+        self._place()
+
+    def _target(self, i: int) -> int:
+        if self._colors[i][1] == self._selected:
+            return px(self.PICKED)
+        return px(self.HOVERED if i == self._hover else self.REST)
+
+    def _paint(self) -> None:
+        if not self._sheet_w:
+            return
+        self._photos = [
+            drawer_folder_photo(
+                self._sheet_w, px(self.PICKED + 6), hx, hx == self._selected, int(self._pitch / 2)
+            )
+            for _n, hx in self._colors
+        ]
+        for it, ph in zip(self._items, self._photos):
+            self.c.itemconfigure(it, image=ph)
+
+    def _place(self) -> None:
+        for it, x, v in zip(self._items, self._xs, self._vis):
+            self.c.coords(it, int(x), int(self._h - v))
+        i = self._hover
+        if i < 0 and self._focused:
+            i = self._selected_index()
+        if 0 <= i < len(self._xs):
+            self.c.itemconfigure(self._label, text=self._colors[i][0], fill=INK, state="normal")
+            self.c.coords(self._label, 0, 0)
+            box = self.c.bbox(self._label)
+            half = (box[2] - box[0]) / 2
+            x = self._xs[i] + self._sheet_w * 0.23
+            x = min(max(x, px(28) + half), self._w - px(28) - half)
+            self.c.coords(self._label, x, self._h - self._target(i) - px(5))
+            self.c.tag_raise(self._label)
+        else:
+            self.c.itemconfigure(self._label, state="hidden")
+
+    def _move(self) -> None:
+        if not self._xs:
+            return
+        if not self._animate:
+            self._vis = [float(self._target(i)) for i in range(len(self._vis))]
+            self._place()
+        elif self._job is None:
+            self._tick()
+
+    def _tick(self) -> None:
+        self._job = None
+        moving = False
+        for i, v in enumerate(self._vis):
+            goal = self._target(i)
+            if abs(goal - v) < 0.6:
+                self._vis[i] = float(goal)
+            else:
+                self._vis[i] = v + (goal - v) * 0.38
+                moving = True
+        self._place()
+        if moving:
+            self._job = self.c.after(14, self._tick)
+
+    def _index_at(self, x: int, y: int) -> int:
+        for i in range(len(self._xs) - 1, -1, -1):
+            if self._xs[i] <= x < self._xs[i] + self._sheet_w and y >= self._h - self._vis[i]:
+                return i
+        return -1
+
+    def _on_motion(self, e) -> None:
+        self._set_hover(self._index_at(e.x, e.y))
+
+    def _set_hover(self, i: int) -> None:
+        if i != self._hover:
+            self._hover = i
+            self.c.configure(cursor="hand2" if i >= 0 else "")
+            self._place() if self._xs else None
+            self._move()
+
+    def _set_focus(self, on: bool) -> None:
+        self._focused = on
+        self.c.coords(self._ring, px(14), self._h - px(self.ZONE), self._w - px(14), self._h - 1)
+        self.c.itemconfigure(self._ring, state="normal" if on else "hidden")
+        self._place()
+
+    def _on_click(self, e) -> None:
+        i = self._index_at(e.x, e.y)
+        if i >= 0:
+            self._on_pick(self._colors[i][1])
+
+    def _selected_index(self) -> int:
+        return next((i for i, (_n, h) in enumerate(self._colors) if h == self._selected), -1)
+
+    def _step(self, d: int) -> None:
+        i = self._selected_index()
+        n = len(self._colors)
+        self._on_pick(self._colors[(i + d) % n if i >= 0 else 0][1])
+
+
+class AutoScrollbar(ttk.Scrollbar):
+    """Yalnız siyahı sığmayanda görünən sürüşdürmə zolağı."""
+
+    def set(self, lo, hi) -> None:
+        if float(lo) <= 0 and float(hi) >= 1:
+            self.grid_remove()
+        else:
+            self.grid()
+        super().set(lo, hi)
 
 
 class Toast:
-    """Pəncərənin altında pəncərə ilə birlikdə hərəkət edən təkrar-istifadəli sürətli bildiriş."""
+    """Pəncərənin yuxarısında onunla birlikdə hərəkət edən bildiriş."""
 
     KEY = "#010203"
-    KINDS = {
-        "success": ("#10B981", "check"),
-        "info": ("#6366F1", "info"),
-        "error": ("#F43F5E", "error"),
-    }
+    SYMBOLS = {"success": "check", "info": "info", "error": "error"}
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -791,7 +741,7 @@ class Toast:
         self.canvas: Optional[tk.Canvas] = None
         self.job = None
         self._size = (0, 0)
-        self._font = tkfont.Font(root=root, family="Segoe UI Semibold", size=10)
+        self._font = tkfont.Font(root=root, family=FONT_UI_B, size=10)
         root.bind("<Unmap>", lambda _e: self.hide(), add="+")
         root.bind("<Configure>", lambda _e: self._reposition(), add="+")
 
@@ -818,55 +768,52 @@ class Toast:
             return
         w, h = self._size
         x = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-        y = self.root.winfo_rooty() + self.root.winfo_height() - h - px(52)
+        y = self.root.winfo_rooty() + px(12)
         try:
             self.win.geometry(f"{w}x{h}+{x}+{y}")
         except tk.TclError:
             pass
 
-    def show(self, text: str, kind: str = "success") -> None:
+    def _cancel_job(self) -> None:
         if self.job:
             try:
                 self.root.after_cancel(self.job)
             except Exception:
                 pass
             self.job = None
+
+    def show(self, text: str, kind: str = "success") -> None:
+        self._cancel_job()
         if not self.root.winfo_ismapped() or self.root.state() == "iconic":
             return
-
         self._ensure_window()
         assert self.win is not None and self.canvas is not None
 
-        accent, sym_kind = self.KINDS.get(kind, self.KINDS["info"])
         max_w = max(px(300), int(self.root.winfo_width() * 0.82))
-        while self._font.measure(text) + px(82) > max_w and len(text) > 10:
+        while self._font.measure(text) + px(60) > max_w and len(text) > 10:
             text = text[:-4] + "…"
-        h = px(46)
-        w = self._font.measure(text) + px(78)
+        d, h = px(20), px(42)
+        w = self._font.measure(text) + d + px(38)
         self._size = (w, h)
 
+        # Bildiriş interfeysin tərsinə boyanır: açıq mövzuda tünd, tünddə açıq
+        other = THEMES["light" if DARK else "dark"]
+        mark = {"success": other["OK"], "error": other["ERR"]}.get(kind, other["GRAPHITE"])
         self.canvas.configure(width=w, height=h)
         self.canvas.delete("all")
-        self._bg = ImageTk.PhotoImage(rounded_image(w, h, h // 2, "#16203D", accent, 1))
+        self._bg = rounded_photo(w, h, px(8), other["PANE"])
+        self._dot = dot_photo(d, mark, self.SYMBOLS.get(kind, "info"))
         self.canvas.create_image(0, 0, image=self._bg, anchor="nw")
-        d = px(26)
-        self._dot = ImageTk.PhotoImage(circle_image(d, accent, symbol=sym_kind))
-        self.canvas.create_image(px(12), h / 2, image=self._dot, anchor="w")
+        self.canvas.create_image(px(13), h / 2, image=self._dot, anchor="w")
         self.canvas.create_text(
-            px(12) + d + px(12), h / 2, text=text, anchor="w", fill=TEXT, font=self._font
+            px(23) + d, h / 2, text=text, anchor="w", fill=other["INK"], font=self._font
         )
-
         self.win.deiconify()
         self._reposition()
         self.job = self.root.after(2600, self.hide)
 
     def hide(self) -> None:
-        if self.job:
-            try:
-                self.root.after_cancel(self.job)
-            except Exception:
-                pass
-            self.job = None
+        self._cancel_job()
         if self.win is not None and self.win.winfo_exists():
             try:
                 self.win.withdraw()
@@ -889,17 +836,17 @@ class Toast:
 class ColorFolderApp:
     def __init__(self, root: tk.Tk, initial_folders: Optional[List[str]] = None):
         self.root = root
-        root.title("ColorFolder")
-        root.configure(bg=BG_APP)
+        root.title(f"ColorFolder {APP_VERSION}")
+        root.configure(bg=PANE)
 
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         logical_sh = sh / SCALE
         self._compact = logical_sh < 880
 
-        w = min(px(1220), int(sw * 0.94))
-        h = min(px(830 if not self._compact else 745), int(sh * 0.92))
+        w = min(px(1200), int(sw * 0.94))
+        h = min(px(800 if not self._compact else 720), int(sh * 0.92))
         root.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(0, (sh - h) // 2 - px(18))}")
-        root.minsize(min(px(1020), w), min(px(640), h))
+        root.minsize(min(px(1000), w), min(px(620), h))
         if logical_sh < 770:
             try:
                 root.state("zoomed")
@@ -916,7 +863,7 @@ class ColorFolderApp:
                 root.iconphoto(True, self._win_icon_ref)
         except Exception:
             pass
-        _enable_dark_titlebar(root)
+        _style_titlebar(root)
 
         # Vəziyyət
         self.selected_hex = PRESET_COLORS[8][1]
@@ -925,38 +872,27 @@ class ColorFolderApp:
         self.selected_badge = "none"
         self._rendered_tile_hex: Optional[str] = None
         self._rendered_badge_style: Optional[str] = None
-        self._prev_selected_hex: Optional[str] = None
         self.folders: List[str] = []
         self.custom_colors: List[str] = load_custom_colors()
 
         self._refs: Dict[str, object] = {}
         self._tree_icons: Dict[str, ImageTk.PhotoImage] = {}
-        self._swatch_imgs: Dict[str, ImageTk.PhotoImage] = {}
-        self._swatches: Dict[str, tk.Label] = {}
-        self._custom_swatch_lbls: List[tk.Label] = []
         self._style_tiles: Dict[str, Tile] = {}
         self._badge_tiles: Dict[str, Tile] = {}
-        self._hover_swatch: Optional[str] = None
-        self._hero_job = None
+        self._stage_job = None
         self._tile_job = None
-        self._fit_job = None
-        self._last_hero_sig: Optional[tuple] = None
+        self._last_stage_sig: Optional[tuple] = None
         self._busy = False
         self._closed = False
-        self._hero_h = px(150 if self._compact else 184)
-        self._hdr_size = (0, 0)
         self._updating_hex_var = False
 
         self.hex_var = tk.StringVar(value=self.selected_hex)
         self.hex_var.trace_add("write", self._on_hex_typed_live)
-        self.status_var = tk.StringVar(
-            value="Hazırdır — qovluqları pəncərəyə sürüşdürün və ya «+ Qovluq Əlavə Et» seçin."
-        )
+        self.status_var = tk.StringVar(value="Hazırdır")
 
         self.toast = Toast(root)
         self._configure_ttk()
-        self._build_header()
-        self._build_statusbar()
+        self._build_footer()
         self._build_body()
         self._build_tree_context_menu()
         self._bind_shortcuts()
@@ -973,16 +909,11 @@ class ColorFolderApp:
             if len(self.folders) == 1:
                 self._adopt_folder_design(self.folders[0], notify_toast=False)
 
-        self._render_all_swatches_once()
         self._refresh_design(immediate_tiles=True)
         self._refresh_ctx_btn()
         if IS_WINDOWS:
             self._refresh_peek_btn()
         self._update_folder_state()
-
-        root.update_idletasks()
-        self._fit_hero_height()
-        root.after(40, self._fit_hero_height)
 
         # Açılışı ləngitməmək üçün sağ klik sinxronizasiyasını ilk kadrdan sonra icra et
         root.after(120, self._deferred_startup_sync)
@@ -1005,14 +936,11 @@ class ColorFolderApp:
 
     def _on_close(self) -> None:
         self._closed = True
-        for widget, job in (
-            (self.hero, self._hero_job),
-            (self.root, self._tile_job),
-            (self.root, self._fit_job),
-        ):
+        self.drawer.cancel()
+        for job in (self._stage_job, self._tile_job):
             if job:
                 try:
-                    widget.after_cancel(job)
+                    self.root.after_cancel(job)
                 except Exception:
                     pass
         self.toast.destroy()
@@ -1048,21 +976,21 @@ class ColorFolderApp:
         self.tree_menu = tk.Menu(
             self.root,
             tearoff=0,
-            bg=BG_ELEV,
-            fg=TEXT,
-            activebackground=ACCENT,
-            activeforeground="#FFFFFF",
-            font=("Segoe UI", 9),
+            bg=CTRL,
+            fg=INK,
+            activebackground=SEL,
+            activeforeground=INK,
+            font=(FONT_UI, 9),
             bd=1,
             relief="flat",
         )
-        self.tree_menu.add_command(label="📂  Explorer-də Aç", command=self._on_open_in_explorer)
+        self.tree_menu.add_command(label="Explorer-də aç", command=self._on_open_in_explorer)
         self.tree_menu.add_command(
-            label="🎨  Bu Qovluğun Rəngini Seç", command=self._on_copy_selected_folder_design
+            label="Bu qovluğun dizaynını götür", command=self._on_copy_selected_folder_design
         )
         self.tree_menu.add_separator()
-        self.tree_menu.add_command(label="↺  Standart Rəngə Qaytar", command=self._on_reset_color)
-        self.tree_menu.add_command(label="✕  Siyahıdan Çıxar", command=self._on_remove_selected)
+        self.tree_menu.add_command(label="Standarta qaytar", command=self._on_reset_color)
+        self.tree_menu.add_command(label="Siyahıdan çıxar", command=self._on_remove_selected)
 
     def _on_tree_right_click(self, e) -> None:
         row = self.tree.identify_row(e.y)
@@ -1139,200 +1067,113 @@ class ColorFolderApp:
         except tk.TclError:
             pass
         st.configure(
-            "Folder.Treeview", background=BG_INPUT, fieldbackground=BG_INPUT,
-            foreground=TEXT, borderwidth=0, rowheight=px(36 if self._compact else 38),
-            font=("Segoe UI", 10),
+            "Folder.Treeview", background=PANE, fieldbackground=PANE, foreground=INK,
+            borderwidth=0, rowheight=px(38), font=(FONT_UI, 10),
         )
         st.layout("Folder.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
-        st.map("Folder.Treeview", background=[("selected", SEL_BG)], foreground=[("selected", "#FFFFFF")])
+        st.map("Folder.Treeview", background=[("selected", SEL)], foreground=[("selected", INK)])
         st.configure(
-            "Folder.Treeview.Heading", background=BG_CARD, foreground=TEXT_MUTED,
-            borderwidth=0, relief="flat", font=("Segoe UI Semibold", 9), padding=(px(10), px(7)),
+            "Folder.Treeview.Heading", background=PANE, foreground=GRAPHITE,
+            borderwidth=0, relief="flat", font=(FONT_UI, 9), padding=(px(4), px(6)),
         )
-        st.map("Folder.Treeview.Heading", background=[("active", BG_ELEV)])
+        st.map("Folder.Treeview.Heading", background=[("active", PANE)])
+        st.layout("Slim.Vertical.TScrollbar", [
+            ("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+                ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"}),
+            ]}),
+        ])
+        bar = mix(GRAPHITE, PANE, 0.5)
         st.configure(
-            "Dark.Vertical.TScrollbar", gripcount=0, background="#2A3558",
-            darkcolor="#2A3558", lightcolor="#2A3558", troughcolor=BG_INPUT,
-            bordercolor=BG_INPUT, arrowcolor=TEXT_MUTED, relief="flat",
+            "Slim.Vertical.TScrollbar", gripcount=0, background=bar, darkcolor=bar, lightcolor=bar,
+            troughcolor=PANE, bordercolor=PANE, relief="flat", arrowsize=px(9),
         )
-        st.map("Dark.Vertical.TScrollbar", background=[("active", "#3B4877")])
+        st.map("Slim.Vertical.TScrollbar", **{
+            k: [("active", GRAPHITE)] for k in ("background", "darkcolor", "lightcolor")
+        })
 
-    # ---------------- Başlıq ---------------- #
-    def _build_header(self) -> None:
-        hh = px(72 if self._compact else 82)
-        self.header = tk.Canvas(self.root, height=hh, bg=BG_CARD, highlightthickness=0, bd=0)
-        self.header.pack(fill="x", side="top")
-        self._hdr_bg = self.header.create_image(0, 0, anchor="nw")
-
-        logo_s = px(44 if self._compact else 50)
-        self._refs["logo"] = ImageTk.PhotoImage(render_app_logo(output_size=logo_s))
-        self.header.create_image(px(24), hh / 2, image=self._refs["logo"], anchor="w")
-        tx = px(24) + logo_s + px(14)
-        self.header.create_text(
-            tx, hh / 2 - px(10), text="ColorFolder", anchor="w",
-            fill=TEXT, font=("Segoe UI Bold", 16 if self._compact else 17),
-        )
-        self.header.create_text(
-            tx, hh / 2 + px(13), anchor="w", fill=TEXT_DIM, font=("Segoe UI", 9),
-            text="Qovluqlarınıza rəng, üslub və nişan verin — sürüşdürüb buraxın və ya bir kliklə seçin",
-        )
-
-        tools = tk.Frame(self.header, bg=BG_CARD)
-        RoundButton(
-            tools, "↻  İkonları Yenilə", self._on_refresh_cache, parent_bg=BG_CARD,
-            bg=BG_ELEV, hover_bg=HOVER_BG, font=("Segoe UI Semibold", 9), height=34,
-        ).pack(side="left", padx=(0, px(8)))
-        if IS_WINDOWS:
-            self.peek_btn = RoundButton(
-                tools, "👁  Qovluq Önizləmə", self._toggle_peek,
-                parent_bg=BG_CARD, font=("Segoe UI Semibold", 9), height=34,
-            )
-            self.peek_btn.pack(side="left", padx=(0, px(8)))
-        self.ctx_btn = RoundButton(
-            tools, "Sağ Klik Menyusuna Əlavə Et", self._toggle_ctx,
-            parent_bg=BG_CARD, font=("Segoe UI Semibold", 9), height=34,
-        )
-        self.ctx_btn.pack(side="left")
-        self._tools_win = self.header.create_window(0, hh / 2, anchor="e", window=tools)
-        self.header.bind("<Configure>", self._on_header_configure)
-
-    def _on_header_configure(self, e) -> None:
-        if (e.width, e.height) == self._hdr_size or e.width < 20 or e.height < 20:
-            return
-        self._hdr_size = (e.width, e.height)
-        self.header.coords(self._tools_win, e.width - px(24), e.height / 2)
-        self._render_header(e.width, e.height)
-
-    def _render_header(self, w: int, h: int) -> None:
-        img = h_gradient(w, h, [(0, "#28286B"), (0.32, "#191E46"), (0.64, BG_CARD), (1, BG_CARD)])
-        glow = radial_glow(px(280), "#8B5CF6", max_alpha=68)
-        img.alpha_composite(glow, (-px(90), -px(140)))
-        ImageDraw.Draw(img).line([(0, h - 1), (w, h - 1)], fill=_rgba(BORDER_SOFT), width=1)
-        self._refs["hdr"] = ImageTk.PhotoImage(img)
-        self.header.itemconfigure(self._hdr_bg, image=self._refs["hdr"])
-
-    # ---------------- Status paneli ---------------- #
-    def _build_statusbar(self) -> None:
-        bar = tk.Frame(self.root, bg=BG_CARD)
+    # ---------------- Alt zolaq: status və sistem açarları ---------------- #
+    def _build_footer(self) -> None:
+        bar = tk.Frame(self.root, bg=PANE)
         bar.pack(fill="x", side="bottom")
-        tk.Frame(bar, bg=BORDER_SOFT, height=1).pack(fill="x", side="top")
-        inner = tk.Frame(bar, bg=BG_CARD, padx=px(22), pady=px(6 if self._compact else 8))
+        tk.Frame(bar, bg=LINE, height=px(1)).pack(fill="x", side="top")
+        inner = tk.Frame(bar, bg=PANE, padx=px(20), pady=px(7))
         inner.pack(fill="x")
-        self.status_dot = tk.Label(inner, text="●", bg=BG_CARD, fg=ACCENT, font=("Segoe UI", 9))
-        self.status_dot.pack(side="left")
+
+        self.ctx_switch = Switch(inner, "Sağ klik menyusu", self._toggle_ctx, parent_bg=PANE)
+        self.ctx_switch.pack(side="right")
+        if IS_WINDOWS:
+            self.peek_switch = Switch(inner, "Qovluq önizləməsi", self._toggle_peek, parent_bg=PANE)
+            self.peek_switch.pack(side="right", padx=(0, px(20)))
+        Button(
+            inner, "İkonları yenilə", self._on_refresh_cache, parent_bg=PANE, bg=PANE, hover_bg=SEL,
+            fg=GRAPHITE, font=(FONT_UI, 9), height=26, padx=8,
+        ).pack(side="right", padx=(px(12), px(14)))
+
         self.status_lbl = tk.Label(
-            inner, textvariable=self.status_var, bg=BG_CARD, fg=TEXT_DIM,
-            font=("Segoe UI", 9), anchor="w",
+            inner, textvariable=self.status_var, bg=PANE, fg=GRAPHITE, font=(FONT_UI, 9), anchor="w",
         )
-        self.status_lbl.pack(side="left", padx=(px(6), 0), fill="x", expand=True)
-        tk.Label(
-            inner, text=f"Ctrl+O: Qovluq  ·  Ctrl+Enter: Tətbiq  ·  v{APP_VERSION}",
-            bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 8),
-        ).pack(side="right")
+        self.status_lbl.pack(side="left", fill="x", expand=True)
 
     # ---------------- Gövdə ---------------- #
     def _build_body(self) -> None:
-        vpad = px(11 if self._compact else 15)
-        body = tk.Frame(self.root, bg=BG_APP, padx=px(16), pady=vpad)
+        body = tk.Frame(self.root, bg=PANE)
         body.pack(fill="both", expand=True)
-        body.columnconfigure(0, weight=9, uniform="col")
-        body.columnconfigure(1, weight=11, uniform="col")
+        body.columnconfigure(0, weight=37, uniform="col")
+        body.columnconfigure(1, weight=63, uniform="col")
         body.rowconfigure(0, weight=1)
 
-        cpad = 14 if self._compact else 18
-        left = Card(body, parent_bg=BG_APP, pad=cpad)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, px(8)))
-        right = Card(body, parent_bg=BG_APP, pad=cpad)
-        right.grid(row=0, column=1, sticky="nsew", padx=(px(8), 0))
+        left = tk.Frame(body, bg=PANE, padx=px(20), pady=px(18))
+        left.grid(row=0, column=0, sticky="nsew")
+        right = tk.Frame(body, bg=SHEET)
+        right.grid(row=0, column=1, sticky="nsew")
+        self._build_list(left)
+        self._build_design(right)
 
-        self._build_left(left.inner)
-        self._build_right(right.inner)
-
-    def _section_title(self, parent, num: str, text: str) -> tk.Frame:
-        f = tk.Frame(parent, bg=BG_CARD)
-        key = f"num{num}"
-        self._refs[key] = ImageTk.PhotoImage(circle_image(px(25), *ACCENT_GRAD))
-        tk.Label(
-            f, image=self._refs[key], text=num, compound="center", fg="white", bg=BG_CARD,
-            font=("Segoe UI Bold", 10), bd=0,
-        ).pack(side="left")
-        tk.Label(
-            f, text=text, fg=TEXT, bg=BG_CARD,
-            font=("Segoe UI Bold", 12 if self._compact else 13),
-        ).pack(side="left", padx=(px(10), 0))
-        return f
-
-    def _caption_row(self, parent, text: str) -> tk.Label:
-        row = tk.Frame(parent, bg=BG_CARD)
-        row.pack(fill="x")
-        tk.Label(row, text=text, fg=TEXT_MUTED, bg=BG_CARD, font=("Segoe UI Bold", 8)).pack(side="left")
-        right = tk.Label(row, text="", fg=ACCENT_SOFT, bg=BG_CARD, font=("Segoe UI Semibold", 9))
-        right.pack(side="right")
-        return right
-
-    def _secondary_btn(self, parent, text, cmd, parent_bg=BG_CARD, **kw) -> RoundButton:
-        opts = dict(
-            parent_bg=parent_bg, bg=BG_ELEV, hover_bg=HOVER_BG,
-            font=("Segoe UI Semibold", 9), height=32 if self._compact else 34,
-        )
-        opts.update(kw)
-        return RoundButton(parent, text, cmd, **opts)
-
-    def _primary_btn(self, parent, text, cmd, parent_bg=BG_CARD, **kw) -> RoundButton:
-        opts = dict(
-            parent_bg=parent_bg, gradient=ACCENT_GRAD, hover_gradient=ACCENT_GRAD_H,
-            fg="#FFFFFF", font=("Segoe UI Semibold", 9), height=32 if self._compact else 34,
-        )
-        opts.update(kw)
-        return RoundButton(parent, text, cmd, **opts)
-
-    # ---------- Sol panel: qovluqlar ---------- #
-    def _build_left(self, p: tk.Frame) -> None:
-        head = tk.Frame(p, bg=BG_CARD)
+    # ---------- Sol: qovluq siyahısı ---------- #
+    def _build_list(self, p: tk.Frame) -> None:
+        head = tk.Frame(p, bg=PANE)
         head.pack(fill="x")
-        self._section_title(head, "1", "Qovluqları seçin").pack(side="left")
-        self.count_lbl = tk.Label(
-            head, text="0 qovluq", bg=BG_ELEV, fg=TEXT_DIM,
-            font=("Segoe UI Semibold", 9), padx=px(10), pady=px(3),
-        )
-        self.count_lbl.pack(side="right")
+        tk.Label(head, text="Qovluqlar", bg=PANE, fg=INK, font=(FONT_HEAD, 17), bd=0, padx=0).pack(side="left")
+        self.count_lbl = tk.Label(head, bg=PANE, fg=GRAPHITE, font=(FONT_HEAD, 17), bd=0)
+        self.count_lbl.pack(side="left", padx=(px(6), 0))
 
-        hint = tk.Label(
-            p, bg=BG_CARD, fg=TEXT_DIM, font=("Segoe UI", 9), justify="left", anchor="w",
-            text="Qovluqları bura sürüşdürün və ya düymə ilə əlavə edin. Sətir seçilməsə rəng hamısına tətbiq olunur.",
-        )
-        hint.pack(fill="x", pady=(px(6), px(10)))
-        hint.bind("<Configure>", lambda e: hint.configure(wraplength=max(50, e.width)))
+        row = tk.Frame(p, bg=PANE)
+        row.pack(fill="x", pady=(px(12), px(8)))
+        Button(
+            row, "Qovluq əlavə et", self._on_add_folder, parent_bg=PANE, bg=INK,
+            hover_bg=mix(INK, PANE, 0.85), fg=PANE,
+        ).pack(side="left", padx=(0, px(6)))
+        Button(row, "Alt qovluqlar", self._on_add_subfolders, parent_bg=PANE, padx=12).pack(
+            side="left", padx=(0, px(6)))
+        Button(row, "Tarixçə", self._on_load_history, parent_bg=PANE, padx=12).pack(side="left")
 
-        row = tk.Frame(p, bg=BG_CARD)
-        row.pack(fill="x", pady=(0, px(10)))
-        self._primary_btn(row, "+  Qovluq Əlavə Et", self._on_add_folder, padx=13).pack(side="left", padx=(0, px(6)))
-        self._secondary_btn(row, "Alt Qovluqlar", self._on_add_subfolders, padx=12).pack(side="left", padx=(0, px(6)))
-        self._secondary_btn(row, "Tarixçə", self._on_load_history, padx=12).pack(side="left")
+        self.row_actions = tk.Frame(p, bg=PANE)
+        self.row_actions.pack(fill="x", side="bottom", pady=(px(8), 0))
+        quiet = dict(parent_bg=PANE, bg=PANE, hover_bg=SEL, padx=8, height=30, font=(FONT_UI, 9))
+        Button(self.row_actions, "Explorer-də aç" if IS_WINDOWS else "Qovluğu aç",
+               self._on_open_in_explorer, **quiet).pack(side="left")
+        Button(self.row_actions, "Siyahıdan çıxar", self._on_remove_selected, **quiet).pack(side="left")
+        Button(self.row_actions, "Siyahını təmizlə", self._on_clear_folders, **quiet).pack(side="right")
 
-        bot = tk.Frame(p, bg=BG_CARD)
-        bot.pack(fill="x", side="bottom", pady=(px(10), 0))
-        self._secondary_btn(bot, "Explorer-də Aç", self._on_open_in_explorer, padx=12).pack(side="left", padx=(0, px(6)))
-        self._secondary_btn(bot, "Siyahıdan Çıxar", self._on_remove_selected, padx=12).pack(side="left")
-        self._secondary_btn(bot, "Təmizlə", self._on_clear_folders, hover_fg="#FDA4AF", padx=12).pack(side="right")
-
-        wrap = tk.Frame(p, bg=BG_INPUT, highlightbackground=BORDER_SOFT, highlightthickness=1)
+        wrap = tk.Frame(p, bg=PANE)
         wrap.pack(fill="both", expand=True)
+        wrap.rowconfigure(0, weight=1)
+        wrap.columnconfigure(0, weight=1)
 
         self.tree = ttk.Treeview(
             wrap, columns=("status", "path"), show="tree headings",
             selectmode="extended", style="Folder.Treeview",
         )
-        self.tree.heading("#0", text="  QOVLUQ", anchor="w")
-        self.tree.heading("status", text="RƏNG", anchor="w")
-        self.tree.heading("path", text="YOL", anchor="w")
-        self.tree.column("#0", width=px(165), minwidth=px(115), anchor="w")
-        self.tree.column("status", width=px(90), minwidth=px(76), anchor="w")
-        self.tree.column("path", width=px(195), minwidth=px(115), anchor="w")
-        vsb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview, style="Dark.Vertical.TScrollbar")
+        self.tree.heading("#0", text="Ad", anchor="w")
+        self.tree.heading("status", text="Rəng", anchor="w")
+        self.tree.heading("path", text="Yer", anchor="w")
+        self.tree.column("#0", width=px(170), minwidth=px(120), anchor="w")
+        self.tree.column("status", width=px(100), minwidth=px(80), anchor="w")
+        self.tree.column("path", width=px(110), minwidth=px(80), anchor="w")
+        vsb = AutoScrollbar(wrap, orient="vertical", command=self.tree.yview, style="Slim.Vertical.TScrollbar")
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
         self.tree.configure(yscrollcommand=vsb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        vsb.pack(side="right", fill="y")
 
         self.tree.bind("<Double-1>", lambda _e: self._on_open_in_explorer())
         self.tree.bind("<Delete>", lambda _e: self._on_remove_selected())
@@ -1340,232 +1181,153 @@ class ColorFolderApp:
         self.tree.bind("<Button-3>", self._on_tree_right_click)
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._update_apply_text())
 
-        # Boş vəziyyət
-        self.empty = tk.Frame(wrap, bg=BG_INPUT)
-        content = tk.Frame(self.empty, bg=BG_INPUT)
-        content.place(relx=0.5, rely=0.5, anchor="center")
-        self.empty_icon = tk.Label(content, bg=BG_INPUT, bd=0)
-        self.empty_icon.pack()
-        tk.Label(
-            content, text="Qovluqları bura sürüşdürüb buraxın", fg=TEXT, bg=BG_INPUT,
-            font=("Segoe UI Bold", 12),
-        ).pack(pady=(px(8), px(3)))
-        tk.Label(
-            content, text="və ya aşağıdakı düymə ilə kompüterdən seçin", fg=TEXT_DIM,
-            bg=BG_INPUT, font=("Segoe UI", 9),
-        ).pack()
-        self._primary_btn(
-            content, "+  Qovluq Seç", self._on_add_folder, parent_bg=BG_INPUT,
-            height=40, font=("Segoe UI Semibold", 10), padx=24, radius=12,
-        ).pack(pady=(px(14), 0))
+        # Boş vəziyyət: qırıq xətli buraxma sahəsi
+        self.empty = tk.Canvas(wrap, bg=PANE, highlightthickness=0, bd=0, cursor="hand2")
+        self._empty_box = self.empty.create_rectangle(0, 0, 0, 0, outline=GRAPHITE, dash=(6, 5))
+        self._empty_icon = self.empty.create_image(0, 0)
+        self._empty_t1 = self.empty.create_text(
+            0, 0, text="Qovluqları bura sürüşdürün", fill=INK, font=(FONT_HEAD, 13))
+        self._empty_t2 = self.empty.create_text(
+            0, 0, text="Seçmək üçün klikləyin və ya Ctrl+O basın", fill=GRAPHITE, font=(FONT_UI, 9))
+        self.empty.bind("<Button-1>", lambda _e: self._on_add_folder())
+        self.empty.bind("<Configure>", self._layout_empty)
 
-    # ---------- Sağ panel: dizayn ---------- #
-    def _build_right(self, p: tk.Frame) -> None:
-        self._right_inner = p
-        self._right_title = self._section_title(p, "2", "Rəng və dizaynı seçin")
-        self._right_title.pack(anchor="w")
+    def _layout_empty(self, e) -> None:
+        cx, cy = e.width / 2, e.height / 2
+        self.empty.coords(self._empty_box, 1, 1, e.width - 2, e.height - 2)
+        self.empty.coords(self._empty_icon, cx, cy - px(36))
+        self.empty.coords(self._empty_t1, cx, cy + px(28))
+        self.empty.coords(self._empty_t2, cx, cy + px(52))
 
-        btn_h = 44 if self._compact else 48
-        gap = px(8 if self._compact else 11)
-        self._right_gap = gap
+    # ---------- Sağ: səhnə və dizayn seçimi ---------- #
+    def _build_design(self, p: tk.Frame) -> None:
+        margin = px(28)
 
-        # Əməliyyat düymələri (aşağıda sabit)
-        self._act_frame = tk.Frame(p, bg=BG_CARD)
-        self._act_frame.pack(fill="x", side="bottom", pady=(gap, 0))
-        RoundButton(
-            self._act_frame, "↺  Sıfırla", self._on_reset_color, parent_bg=BG_CARD, bg=BG_ELEV,
-            hover_bg="#3A1A2B", fg="#FDA4AF", outline="#3B2440", height=btn_h,
-            radius=12, padx=20,
+        act = tk.Frame(p, bg=SHEET)
+        act.pack(fill="x", side="bottom", padx=margin, pady=(px(18), px(18)))
+        Button(
+            act, "Standarta qaytar", self._on_reset_color, parent_bg=SHEET, height=46, padx=18,
+            font=(FONT_UI_B, 10),
         ).pack(side="right", padx=(px(10), 0))
-        self.apply_btn = RoundButton(
-            self._act_frame, "✓  Rəngi Tətbiq Et", self._on_apply_color, parent_bg=BG_CARD,
-            gradient=SUCCESS_GRAD, hover_gradient=SUCCESS_GRAD_H, fg="#FFFFFF",
-            font=("Segoe UI Bold", 11), height=btn_h, radius=12, fill=True,
+        self.apply_btn = Button(
+            act, "Rənglə", self._on_apply_color, parent_bg=SHEET, height=46, padx=18,
+            font=(FONT_HEAD, 13), hint="Ctrl+Enter",
         )
         self.apply_btn.pack(side="left", fill="x", expand=True)
-        self._act_sep = tk.Frame(p, bg=BORDER_SOFT, height=1)
-        self._act_sep.pack(fill="x", side="bottom", pady=(gap, 0))
 
-        # Canlı önizləmə
-        self.hero = tk.Canvas(p, height=self._hero_h, bg=BG_CARD, highlightthickness=0, bd=0)
-        self.hero.pack(fill="x", pady=(gap, gap))
-        self._hero_bg = self.hero.create_image(0, 0, anchor="nw")
-        self._hero_cap = self.hero.create_text(
-            0, 0, text="CANLI ÖNİZLƏMƏ", anchor="w", fill=ACCENT_SOFT, font=("Segoe UI Bold", 8)
-        )
-        self._hero_name = self.hero.create_text(
-            0, 0, text="", anchor="w", fill=TEXT, font=("Segoe UI Bold", 16 if self._compact else 18)
-        )
-        self._hero_desc = self.hero.create_text(
-            0, 0, text="", anchor="w", fill=TEXT_DIM, font=("Segoe UI", 9)
-        )
+        opts = tk.Frame(p, bg=SHEET)
+        opts.pack(fill="x", side="bottom", padx=margin, pady=(px(16), 0))
 
-        hexrow = tk.Frame(self.hero, bg=BG_INPUT)
-        box = tk.Frame(hexrow, bg=BG_ELEV, highlightbackground=BORDER, highlightthickness=1)
-        box.pack(side="left")
-        self.hex_dot_lbl = tk.Label(box, bg=BG_ELEV, bd=0)
-        self.hex_dot_lbl.pack(side="left", padx=(px(8), px(4)))
-        self.hex_entry = tk.Entry(
-            box, textvariable=self.hex_var, width=8, font=("Consolas", 10, "bold"),
-            bg=BG_ELEV, fg=TEXT, insertbackground=TEXT, relief="flat", bd=0,
-        )
-        self.hex_entry.pack(side="left", ipady=px(5), padx=(0, px(8)))
-        self.hex_entry.bind("<Return>", self._on_hex_entered)
-
-        self._secondary_btn(
-            hexrow, "Özəl Rəng…", self._on_pick_custom_color,
-            parent_bg=BG_INPUT, height=30, padx=12,
-        ).pack(side="left", padx=(px(8), 0))
-
-        self.custom_bar = tk.Frame(hexrow, bg=BG_INPUT)
-        self.custom_bar.pack(side="left", padx=(px(6), 0))
-        for _ in range(5):
-            clbl = tk.Label(self.custom_bar, bg=BG_INPUT, bd=0, cursor="hand2")
-            self._custom_swatch_lbls.append(clbl)
-
-        self._hero_hex_win = self.hero.create_window(0, 0, anchor="w", window=hexrow)
-        self.hero.bind("<Configure>", lambda _e: self._schedule_hero())
-
-        # Palitra
-        self._design_body = tk.Frame(p, bg=BG_CARD)
-        self._design_body.pack(fill="x")
-
-        self.palette_hint = self._caption_row(self._design_body, "RƏNG PALİTRASI")
-        pal = tk.Frame(self._design_body, bg=BG_CARD)
-        pal.pack(fill="x", pady=(px(4), gap))
-        cols = 9
-        for idx, (name, hx) in enumerate(PRESET_COLORS):
-            r, c = divmod(idx, cols)
-            pal.columnconfigure(c, weight=1)
-            key = hx.upper()
-            lbl = tk.Label(pal, bg=BG_CARD, bd=0, cursor="hand2")
-            lbl.grid(row=r, column=c, pady=px(1))
-            lbl.bind("<Button-1>", lambda _e, h=key, n=name: self._set_active_color(h, n))
-            lbl.bind("<Enter>", lambda _e, h=key, n=name: self._swatch_hover(h, n, True))
-            lbl.bind("<Leave>", lambda _e, h=key, n=name: self._swatch_hover(h, n, False))
-            self._swatches[key] = lbl
-
-        # Üslub (5 üslub — 1 sətirdə 5 bərabər adaptiv plitə: Win11, Kristal, Şəffaf, Retro XP, Minimal)
-        self._caption_row(self._design_body, "ÜSLUB")
-        srow = tk.Frame(self._design_body, bg=BG_CARD)
-        srow.pack(fill="x", pady=(px(4), gap))
-        tile_h = 68 if self._compact else 74
-        style_keys = list(STYLES.keys())
-        for idx, k in enumerate(style_keys):
-            srow.columnconfigure(idx, weight=1, uniform="style_col")
-            pad_r = px(6) if idx < len(style_keys) - 1 else 0
+        self._option_label(opts, "Üslub")
+        srow = tk.Frame(opts, bg=SHEET)
+        srow.pack(fill="x", pady=(px(6), px(14)))
+        keys = list(STYLES)
+        for i, k in enumerate(keys):
+            srow.columnconfigure(i, weight=1, uniform="style_col")
             t = Tile(
-                srow, 96, tile_h, parent_bg=BG_CARD, command=lambda k=k: self._select_style(k),
-                title=STYLE_NAMES[k], vertical=True,
+                srow, 90, 70 if self._compact else 78, parent_bg=SHEET, title=STYLE_NAMES[k],
+                command=lambda k=k: self._select_style(k),
             )
-            t.grid(row=0, column=idx, sticky="ew", padx=(0, pad_r))
+            t.grid(row=0, column=i, sticky="ew", padx=(0, px(6) if i < len(keys) - 1 else 0))
             self._style_tiles[k] = t
 
-        # Nişan (10 bərabər sütunlu adaptiv plitə)
-        self.badge_hint = self._caption_row(self._design_body, "NİŞAN")
-        brow = tk.Frame(self._design_body, bg=BG_CARD)
-        brow.pack(fill="x", pady=(px(4), 0))
-        bh = 44 if self._compact else 48
+        self.badge_hint = self._option_label(opts, "Nişan")
+        brow = tk.Frame(opts, bg=SHEET)
+        brow.pack(fill="x", pady=(px(6), 0))
         for i, k in enumerate(BADGES):
             brow.columnconfigure(i, weight=1, uniform="badge_col")
-            pad_r = px(4) if i < len(BADGES) - 1 else 0
             t = Tile(
-                brow, bh, bh, parent_bg=BG_CARD, command=lambda k=k: self._select_badge(k),
-                on_hover=lambda on, k=k: self._badge_hover(k, on),
+                brow, 46, 46 if self._compact else 52, parent_bg=SHEET,
+                command=lambda k=k: self._select_badge(k), on_hover=lambda on, k=k: self._badge_hover(k, on),
             )
-            t.grid(row=0, column=i, sticky="ew", padx=(0, pad_r))
+            t.grid(row=0, column=i, sticky="ew", padx=(0, px(6) if i < len(BADGES) - 1 else 0))
             self._badge_tiles[k] = t
 
-        p.bind("<Configure>", self._on_right_configure)
-        self._design_body.bind("<Configure>", self._on_right_configure)
-
-    def _on_right_configure(self, _e=None) -> None:
-        if self._fit_job:
-            try:
-                self.root.after_cancel(self._fit_job)
-            except Exception:
-                pass
-        self._fit_job = self.root.after(18, self._fit_hero_height)
-
-    def _fit_hero_height(self) -> None:
-        self._fit_job = None
-        if self._closed:
-            return
-        avail = self._right_inner.winfo_height()
-        if avail < 200:
-            return
-        gap = self._right_gap
-        used = (
-            self._right_title.winfo_reqheight()
-            + self._design_body.winfo_reqheight()
-            + self._act_sep.winfo_reqheight()
-            + self._act_frame.winfo_reqheight()
-            + 4 * gap
-            + px(6)
+        # Səhnə: fonu seçilmiş rəngə boyanır, altında rəng siyirtməsi durur
+        self.stage = tk.Canvas(
+            p, height=px(240), bg=SHEET, bd=0, takefocus=1, highlightthickness=0,
         )
-        new_h = max(px(86), min(px(192), avail - used))
-        if abs(new_h - self._hero_h) > 2:
-            self._hero_h = new_h
-            self.hero.configure(height=new_h)
-            self._schedule_hero()
+        self.stage.pack(fill="both", expand=True, side="top")
+        self._st_folder = self.stage.create_image(0, 0, anchor="w")
+        self._st_name = self.stage.create_text(0, 0, anchor="w", fill=INK, font=(FONT_HEAD, 27))
+        self._st_desc = self.stage.create_text(0, 0, anchor="w", fill=INK, font=(FONT_UI, 11))
+        self.drawer = ColorDrawer(self.stage, self._set_active_color, system_animations_enabled())
 
-    # ---------------- Önizləmə ---------------- #
-    def _schedule_hero(self) -> None:
-        if self._hero_job:
-            self.hero.after_cancel(self._hero_job)
-        self._hero_job = self.hero.after(12, self._render_hero)
+        self._hexrow = tk.Frame(self.stage, bg=SHEET)
+        self._hexbox = tk.Frame(
+            self._hexrow, bg=CTRL, highlightbackground=LINE, highlightcolor=INK, highlightthickness=px(1),
+        )
+        self._hexbox.pack(side="left", fill="y")
+        self.hex_entry = tk.Entry(
+            self._hexbox, textvariable=self.hex_var, width=9, font=(FONT_UI_B, 10),
+            bg=CTRL, fg=INK, insertbackground=INK, selectbackground=INK, selectforeground=PANE,
+            relief="flat", bd=0, justify="center",
+        )
+        self.hex_entry.pack(side="left", fill="y", expand=True, padx=px(6))
+        self.hex_entry.bind("<Return>", self._on_hex_entered)
+        self.pick_btn = Button(
+            self._hexrow, "Başqa rəng seç", self._on_pick_custom_color, parent_bg=SHEET, padx=12,
+        )
+        self.pick_btn.pack(side="left", padx=(px(8), 0))
+        self._st_hex_win = self.stage.create_window(0, 0, anchor="w", window=self._hexrow)
+        self.stage.bind("<Configure>", lambda _e: self._schedule_stage())
 
-    def _render_hero(self) -> None:
-        self._hero_job = None
+    def _option_label(self, parent, text: str) -> tk.Label:
+        row = tk.Frame(parent, bg=SHEET)
+        row.pack(fill="x")
+        tk.Label(row, text=text, fg=INK, bg=SHEET, font=(FONT_HEAD, 11), bd=0, padx=0).pack(side="left")
+        value = tk.Label(row, text="", fg=GRAPHITE, bg=SHEET, font=(FONT_UI, 10), bd=0)
+        value.pack(side="left", padx=(px(8), 0))
+        return value
+
+    # ---------------- Səhnə ---------------- #
+    def _schedule_stage(self) -> None:
+        if self._stage_job:
+            self.root.after_cancel(self._stage_job)
+        self._stage_job = self.root.after(12, self._render_stage)
+
+    def _render_stage(self) -> None:
+        self._stage_job = None
         if self._closed:
             return
-        w = self.hero.winfo_width()
-        h = self.hero.winfo_height()
+        w, h = self.stage.winfo_width(), self.stage.winfo_height()
         if w < 50 or h < 50:
             return
+        self.drawer.resize(w, h)
         sig = (w, h, self.selected_hex, self.selected_style, self.selected_badge)
-        if sig == self._last_hero_sig:
+        if sig == self._last_stage_sig:
             return
-        self._last_hero_sig = sig
-        fs = max(px(58), h - px(18 if h < px(120) else 26))
-        fx = px(20)
-        base = rounded_image(w, h, px(16), BG_INPUT, BORDER_SOFT, 1).copy()
-        alpha = base.getchannel("A")
+        self._last_stage_sig = sig
 
-        base.alpha_composite(_get_dot_grid(w, h, px(16)))
+        free = h - px(ColorDrawer.ZONE)
+        size = max(px(72), min(free - px(20), int(w * 0.36), px(320)))
+        mid = px(8) + free / 2
+        self._refs["folder"] = ImageTk.PhotoImage(
+            render_folder_image(self.selected_hex, self.selected_style, self.selected_badge, output_size=size)
+        )
+        x = px(28)
+        self.stage.itemconfigure(self._st_folder, image=self._refs["folder"])
+        self.stage.coords(self._st_folder, x, mid)
+        tx = x + size + px(28)
+        self.stage.coords(self._st_name, tx, mid - px(44))
+        self.stage.coords(self._st_desc, tx, mid - px(8))
+        self.stage.coords(self._st_hex_win, tx, mid + px(34))
 
-        glow_d = int(h * 1.15)
-        glow = radial_glow(glow_d, self.selected_hex, max_alpha=115)
-        gx = int(fx + fs / 2 - glow_d / 2)
-        gy = int(h / 2 - glow_d / 2)
-        sx, sy = max(0, -gx), max(0, -gy)
-        ex, ey = min(glow_d, w - gx), min(glow_d, h - gy)
-        if ex > sx and ey > sy:
-            base.alpha_composite(glow.crop((sx, sy, ex, ey)), (gx + sx, gy + sy))
-        base.putalpha(alpha)
+    def _paint_field(self) -> None:
+        """Səhnəni və əsas düyməni seçilmiş rəngə boyayır."""
+        hx = self.selected_hex
+        field = mix(hx, SHEET, FIELD_MIX)
+        self.stage.configure(bg=field)
+        self._hexrow.configure(bg=field)
+        self.pick_btn.configure(bg=field)
+        fg = text_on(hx)
+        # Fona çox yaxın rənglərdə düymənin sərhədi itməsin
+        edge = GRAPHITE if contrast(hx, SHEET) < 1.6 else None
+        self.apply_btn.set_style(hx, mix(hx, "#000000" if fg == "#FFFFFF" else "#FFFFFF", 0.88), fg, edge)
 
-        folder = render_folder_image(self.selected_hex, self.selected_style, self.selected_badge, output_size=fs)
-        base.alpha_composite(folder, (fx, (h - fs) // 2 + px(2)))
-        self._refs["hero"] = ImageTk.PhotoImage(base)
-        self.hero.itemconfigure(self._hero_bg, image=self._refs["hero"])
-
-        x0 = fx + fs + px(18)
-        mid = h / 2
-        if h >= px(146):
-            self.hero.itemconfigure(self._hero_cap, state="normal")
-            self.hero.coords(self._hero_cap, x0, mid - px(50))
-            self.hero.coords(self._hero_name, x0, mid - px(24))
-            self.hero.coords(self._hero_desc, x0, mid + px(2))
-            self.hero.coords(self._hero_hex_win, x0, mid + px(36))
-        else:
-            self.hero.itemconfigure(self._hero_cap, state="hidden")
-            self.hero.coords(self._hero_name, x0, mid - px(26))
-            self.hero.coords(self._hero_desc, x0, mid - px(4))
-            self.hero.coords(self._hero_hex_win, x0, mid + px(22))
-
-    # ---------------- Dizayn yeniləməsi (Diferensial & Ultra-Sürətli) ---------------- #
+    # ---------------- Dizayn yeniləməsi ---------------- #
     def _name_for_hex(self, hx: str) -> str:
-        return next((n for n, h in PRESET_COLORS if h.upper() == hx.upper()), f"Özəl rəng ({hx.upper()})")
+        return PRESET_NAMES.get(hx.upper(), "Özəl rəng")
 
     def _refresh_design(self, update_entry: bool = True, immediate_tiles: bool = False) -> None:
         if update_entry:
@@ -1575,154 +1337,62 @@ class ColorFolderApp:
             finally:
                 self._updating_hex_var = False
 
-        self._refs["hex_dot"] = ImageTk.PhotoImage(circle_image(px(14), self.selected_hex))
-        self.hex_dot_lbl.configure(image=self._refs["hex_dot"])
-
-        self.hero.itemconfigure(self._hero_name, text=self.selected_color_name)
-        self.hero.itemconfigure(
-            self._hero_desc,
-            text=f"{STYLE_NAMES.get(self.selected_style, '')} üslubu   ·   "
-                 f"Nişan: {BADGE_NAMES.get(self.selected_badge, '')}",
+        style = f"{STYLE_NAMES.get(self.selected_style, '')} üslubu"
+        badge = BADGE_NAMES.get(self.selected_badge, "")
+        self.stage.itemconfigure(self._st_name, text=self.selected_color_name)
+        self.stage.itemconfigure(
+            self._st_desc,
+            text=f"{style}, nişansız" if self.selected_badge == "none" else f"{style}, «{badge}» nişanı",
         )
-        self.badge_hint.configure(text=BADGE_NAMES.get(self.selected_badge, ""))
-        self.palette_hint.configure(text=self.selected_color_name)
+        self.badge_hint.configure(text=badge)
 
-        # Seçim çərçivələrini dərhal (<0.2ms) yenilə
-        self._update_selected_swatch_diff()
-        self._render_custom_swatches()
+        self._paint_field()
+        self._sync_drawer()
+        self.drawer.set_selected(self.selected_hex)
         for k, t in self._style_tiles.items():
             t.set_selected(k == self.selected_style)
         for k, t in self._badge_tiles.items():
             t.set_selected(k == self.selected_badge)
+        self._render_stage()
 
-        # Əsas Hero önizləməni dərhal çək
-        self._render_hero()
-
-        # Plitə ikonlarını yalnız rəng və ya üslub həqiqətən dəyişdikdə yenilə!
+        # Plitə ikonları yalnız rəng və ya üslub dəyişdikdə yenilənir
+        if self._tile_job:
+            self.root.after_cancel(self._tile_job)
+            self._tile_job = None
         if immediate_tiles:
             self._refresh_tile_icons()
         else:
-            if self._tile_job:
-                self.root.after_cancel(self._tile_job)
             self._tile_job = self.root.after(6, self._refresh_tile_icons)
+
+    def _sync_drawer(self) -> None:
+        custom = [c.upper() for c in self.custom_colors if c.upper() not in PRESET_NAMES][:5]
+        self.drawer.set_colors(
+            [(n, h.upper()) for n, h in PRESET_COLORS] + [(f"Özəl {c}", c) for c in custom]
+        )
 
     def _refresh_tile_icons(self) -> None:
         self._tile_job = None
         cur_hex = self.selected_hex.upper()
         cur_style = self.selected_style
-
-        st_icon_sz = px(38 if self._compact else 40)
-        bd_icon_sz = px(32 if self._compact else 36)
-
         if self._rendered_tile_hex != cur_hex:
             for k, t in self._style_tiles.items():
-                t.set_icon(render_folder_image(cur_hex, k, "none", output_size=st_icon_sz))
-
+                t.set_icon(render_folder_image(cur_hex, k, "none", output_size=px(40)))
         if self._rendered_tile_hex != cur_hex or self._rendered_badge_style != cur_style:
             for k, t in self._badge_tiles.items():
-                t.set_icon(render_folder_image(cur_hex, cur_style, k, output_size=bd_icon_sz))
-
+                t.set_icon(render_folder_image(cur_hex, cur_style, k, output_size=px(34 if self._compact else 38)))
         self._rendered_tile_hex = cur_hex
         self._rendered_badge_style = cur_style
-
-        # Boş siyahı ikonunu yalnız siyahı boş olduqda yenilə!
         if not self.folders:
             self._update_empty_icon()
 
     def _update_empty_icon(self) -> None:
         self._refs["empty"] = ImageTk.PhotoImage(
-            render_folder_image(self.selected_hex, self.selected_style, self.selected_badge, output_size=px(88))
+            render_folder_image(self.selected_hex, self.selected_style, self.selected_badge, output_size=px(84))
         )
-        self.empty_icon.configure(image=self._refs["empty"])
-
-    def _render_custom_swatches(self) -> None:
-        preset_set = {h.upper() for _, h in PRESET_COLORS}
-        shown = [c for c in self.custom_colors if c.upper() not in preset_set][:5]
-        for idx, lbl in enumerate(self._custom_swatch_lbls):
-            if idx < len(shown):
-                hx = shown[idx]
-                is_sel = hx.upper() == self.selected_hex.upper()
-                key = f"cust_{hx}_{is_sel}"
-                photo = self._swatch_imgs.get(key)
-                if photo is None:
-                    photo = ImageTk.PhotoImage(
-                        circle_image(px(20), hx, symbol="check" if is_sel else None)
-                    )
-                    self._swatch_imgs[key] = photo
-                lbl.configure(image=photo)
-                lbl.bind("<Button-1>", lambda _e, c=hx: self._set_active_color(c))
-                lbl.pack(side="left", padx=px(2))
-            else:
-                lbl.pack_forget()
-
-    def _swatch_image(self, hx: str, state: str) -> ImageTk.PhotoImage:
-        key = f"{hx}_{state}_{self._compact}"
-        cached = self._swatch_imgs.get(key)
-        if cached is not None:
-            return cached
-        size = px(33 if self._compact else 36)
-        ss = 4
-        S = size * ss
-        rgb = hex_to_rgb(hx)
-        img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        if state == "selected":
-            d.ellipse([ss, ss, S - ss - 1, S - ss - 1], outline=(255, 255, 255, 255), width=int(2.2 * ss))
-            ins = int(6 * ss)
-        elif state == "hover":
-            d.ellipse([ss, ss, S - ss - 1, S - ss - 1], outline=rgb + (175,), width=int(2 * ss))
-            ins = int(5 * ss)
-        else:
-            ins = int(5 * ss)
-        d.ellipse([ins, ins, S - ins - 1, S - ins - 1], fill=rgb + (255,))
-        d.chord([ins + 3 * ss, ins + 2 * ss, S - ins - 3 * ss, S // 2], 180, 360, fill=(255, 255, 255, 40))
-        if state == "selected":
-            col = (15, 23, 42, 255) if _is_light(hx) else (255, 255, 255, 255)
-            d.line(
-                [(S * 0.36, S * 0.51), (S * 0.46, S * 0.61), (S * 0.65, S * 0.41)],
-                fill=col, width=int(2.6 * ss), joint="curve",
-            )
-        tk_img = ImageTk.PhotoImage(img.resize((size, size), Image.Resampling.LANCZOS))
-        self._swatch_imgs[key] = tk_img
-        return tk_img
-
-    def _update_single_swatch(self, hx: Optional[str]) -> None:
-        if not hx or hx not in self._swatches:
-            return
-        active = self.selected_hex.upper()
-        if hx == active:
-            state = "selected"
-        elif hx == self._hover_swatch:
-            state = "hover"
-        else:
-            state = "normal"
-        self._swatches[hx].configure(image=self._swatch_image(hx, state))
-
-    def _render_all_swatches_once(self) -> None:
-        self._prev_selected_hex = self.selected_hex.upper()
-        for hx in self._swatches:
-            self._update_single_swatch(hx)
-
-    def _update_selected_swatch_diff(self) -> None:
-        new_sel = self.selected_hex.upper()
-        old_sel = self._prev_selected_hex
-        self._prev_selected_hex = new_sel
-        if old_sel and old_sel != new_sel:
-            self._update_single_swatch(old_sel)
-        self._update_single_swatch(new_sel)
-
-    def _swatch_hover(self, hx: str, name: str, on: bool) -> None:
-        prev_hov = self._hover_swatch
-        new_hov = hx if on else (None if prev_hov == hx else prev_hov)
-        if prev_hov == new_hov:
-            return
-        self._hover_swatch = new_hov
-        self.palette_hint.configure(text=name if on else self.selected_color_name)
-        self._update_single_swatch(prev_hov)
-        self._update_single_swatch(new_hov)
+        self.empty.itemconfigure(self._empty_icon, image=self._refs["empty"])
 
     def _badge_hover(self, key: str, on: bool) -> None:
-        self.badge_hint.configure(text=BADGE_NAMES[key] if on else BADGE_NAMES.get(self.selected_badge, ""))
+        self.badge_hint.configure(text=BADGE_NAMES[key if on else self.selected_badge])
 
     def _on_hex_typed_live(self, *_args) -> None:
         if self._updating_hex_var:
@@ -1739,19 +1409,17 @@ class ColorFolderApp:
                 self.selected_color_name = self._name_for_hex(clean)
                 self._refresh_design(update_entry=False)
 
-    def _set_active_color(
-        self, hex_color: str, name: Optional[str] = None, remember_custom: bool = False
-    ) -> None:
+    def _set_active_color(self, hex_color: str, remember_custom: bool = False) -> None:
         try:
             clean = normalize_hex(hex_color)
         except ValueError:
-            self._set_status(f"Yanlış HEX kodu: {hex_color}  (nümunə: #EF4444)", "error")
+            self._set_status(f"Yanlış HEX kodu: {hex_color}. Nümunə: #EF4444", "error")
             return
         if clean == self.selected_hex and not remember_custom:
             return
         self.selected_hex = clean
-        self.selected_color_name = name or self._name_for_hex(clean)
-        if remember_custom and clean.upper() not in {h.upper() for _, h in PRESET_COLORS}:
+        self.selected_color_name = self._name_for_hex(clean)
+        if remember_custom and clean.upper() not in PRESET_NAMES:
             self.custom_colors = save_custom_color(clean)
         self._refresh_design()
 
@@ -1798,16 +1466,26 @@ class ColorFolderApp:
         self._tree_icons[key] = photo
         return photo
 
+    @staticmethod
+    def _color_label(hx: str) -> str:
+        return PRESET_NAMES.get(hx.upper(), hx.upper())
+
+    @staticmethod
+    def _location_label(path: str) -> str:
+        """Ad ayrıca sütunda olduğu üçün yalnız üst qovluğun son hissəsi göstərilir."""
+        parent = os.path.dirname(path)
+        return os.path.basename(parent) or parent
+
     def _row_visuals(self, path: str) -> Tuple[ImageTk.PhotoImage, str]:
         info = detect_folder_color(path)
         if info:
-            return self._mini_icon(info["hex"], info["style"], info["badge"]), info["hex"]
+            return self._mini_icon(info["hex"], info["style"], info["badge"]), self._color_label(info["hex"])
         return self._mini_icon(DEFAULT_FOLDER_HEX, "win11", "none"), "Standart"
 
     def _insert_tree_row(self, path: str) -> None:
         name = os.path.basename(path) or path
         icon, status = self._row_visuals(path)
-        self.tree.insert("", "end", iid=path, text=f"  {name}", image=icon, values=(status, path))
+        self.tree.insert("", "end", iid=path, text=f"  {name}", image=icon, values=(status, self._location_label(path)))
 
     def _add_folder_to_list(self, folder: str, update_ui: bool = True) -> bool:
         norm = normalize_folder_arg(folder)
@@ -1833,28 +1511,31 @@ class ColorFolderApp:
         for p in paths_to_check:
             if self.tree.exists(p) and os.path.isdir(p):
                 icon, status = self._row_visuals(p)
-                self.tree.item(p, image=icon, values=(status, p))
+                self.tree.item(p, image=icon, values=(status, self._location_label(p)))
         self._update_folder_state()
 
     def _update_folder_state(self) -> None:
         n = len(self.folders)
-        self.count_lbl.configure(text=f"{n} qovluq")
+        self.count_lbl.configure(text=str(n) if n else "")
         if n == 0:
             self._update_empty_icon()
             self.empty.place(relx=0, rely=0, relwidth=1, relheight=1)
+            self.row_actions.pack_forget()
         else:
             self.empty.place_forget()
+            if not self.row_actions.winfo_manager():
+                self.row_actions.pack(fill="x", side="bottom", pady=(px(8), 0), before=self.tree.master)
         self._update_apply_text()
 
     def _update_apply_text(self) -> None:
         n_sel = len(self.tree.selection())
         n_all = len(self.folders)
         if n_all == 0:
-            txt = "✓  Qovluq Seç və Rəngi Tətbiq Et"
+            txt = "Qovluq seç və rənglə"
         elif n_sel:
-            txt = f"✓  Seçilmiş {n_sel} qovluğa tətbiq et"
+            txt = f"Seçilmiş {n_sel} qovluğu rənglə"
         else:
-            txt = f"✓  Rəngi Tətbiq Et  ·  {n_all} qovluq"
+            txt = f"{n_all} qovluğu rənglə"
         self.apply_btn.set_text(txt)
 
     def _on_add_folder(self) -> None:
@@ -1891,7 +1572,7 @@ class ColorFolderApp:
     def _on_load_history(self) -> None:
         hist = load_history()
         if not hist:
-            self._set_status("Tarixçə boşdur — rənglədiyiniz qovluqlar burada saxlanılacaq.", "info")
+            self._set_status("Tarixçə boşdur. Rənglədiyiniz qovluqlar burada saxlanacaq.", "info")
             return
         added = sum(
             1 for item in hist
@@ -1954,9 +1635,9 @@ class ColorFolderApp:
                 nh = normalize_hex(typed)
                 if nh != self.selected_hex:
                     self._set_active_color(nh, remember_custom=True)
-                elif nh.upper() not in {h.upper() for _, h in PRESET_COLORS}:
+                elif nh.upper() not in PRESET_NAMES:
                     self.custom_colors = save_custom_color(nh)
-                    self._render_custom_swatches()
+                    self._sync_drawer()
             except ValueError:
                 self._set_status(f"Yanlış HEX rəng kodu: {typed}", "error")
                 return
@@ -1968,11 +1649,11 @@ class ColorFolderApp:
         sel_hex = self.selected_hex
         sel_style = self.selected_style
         sel_badge = self.selected_badge
-        sel_name = self.selected_color_name
+        sel_name = self._color_label(sel_hex)
 
         self._busy = True
         self.root.configure(cursor="watch")
-        self._set_status(f"{len(targets)} qovluğa rəng tətbiq edilir…", "neutral")
+        self._set_status(f"{len(targets)} qovluq rənglənir…", "neutral")
 
         def _worker() -> None:
             applied: List[str] = []
@@ -2020,7 +1701,7 @@ class ColorFolderApp:
                 )
                 self._set_status(f"{len(applied)} qovluq rəngləndi, {len(errors)} xəta.", "error")
             else:
-                self._set_status(f"{len(applied)} qovluğa «{sel_name}» rəngi tətbiq edildi!", "success")
+                self._set_status(f"{len(applied)} qovluq rəngləndi: {sel_name}", "success")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -2075,20 +1756,8 @@ class ColorFolderApp:
         self._set_status(msg, "info")
 
     def _refresh_peek_btn(self) -> None:
-        if not IS_WINDOWS or not hasattr(self, "peek_btn"):
-            return
-        if is_hover_peek_running():
-            self.peek_btn.set_style(
-                bg="#0F2E2A", hover_bg="#3A1A2B", fg="#6EE7B7", hover_fg="#FDA4AF",
-                outline="#1F5148", redraw=False,
-            )
-            self.peek_btn.set_text("👁  Önizləmə Aktivdir")
-        else:
-            self.peek_btn.set_style(
-                bg=BG_ELEV, hover_bg=HOVER_BG, fg=TEXT, hover_fg="#FFFFFF",
-                outline=BORDER, redraw=False,
-            )
-            self.peek_btn.set_text("👁  Qovluq Önizləmə")
+        if IS_WINDOWS:
+            self.peek_switch.set_on(is_hover_peek_running())
 
     def _toggle_peek(self) -> None:
         if not IS_WINDOWS or self._busy:
@@ -2125,17 +1794,7 @@ class ColorFolderApp:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _refresh_ctx_btn(self) -> None:
-        if is_context_menu_installed():
-            self.ctx_btn.set_style(
-                bg="#0F2E2A", hover_bg="#3A1A2B", fg="#6EE7B7", hover_fg="#FDA4AF",
-                outline="#1F5148", redraw=False,
-            )
-            self.ctx_btn.set_text("✓  Sağ Klik Menyusu Aktivdir")
-        else:
-            self.ctx_btn.set_style(
-                gradient=ACCENT_GRAD, hover_gradient=ACCENT_GRAD_H, fg="#FFFFFF", redraw=False
-            )
-            self.ctx_btn.set_text("+  Sağ Klik Menyusuna Əlavə Et")
+        self.ctx_switch.set_on(is_context_menu_installed())
 
     def _toggle_ctx(self) -> None:
         if self._busy:
@@ -2184,10 +1843,8 @@ class ColorFolderApp:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _set_status(self, message: str, kind: str = "neutral") -> None:
-        colors = {"success": "#10B981", "error": "#F43F5E", "info": ACCENT, "neutral": TEXT_MUTED}
         self.status_var.set(message)
-        self.status_dot.configure(fg=colors.get(kind, TEXT_MUTED))
-        self.status_lbl.configure(fg=TEXT if kind in ("success", "error") else TEXT_DIM)
+        self.status_lbl.configure(fg={"success": OK, "error": ERR}.get(kind, GRAPHITE))
         if kind in ("success", "error", "info"):
             self.toast.show(message, kind)
 
@@ -2258,6 +1915,7 @@ def main() -> int:
 
     try:
         _enable_high_dpi()
+        apply_theme(system_prefers_dark())
         root = tk.Tk()
         SCALE = max(1.0, root.winfo_fpixels("1i") / 96.0)
         ColorFolderApp(root, initial_folders=args.folders)
